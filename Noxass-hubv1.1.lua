@@ -12,20 +12,22 @@ if CoreGui:FindFirstChild("NoxassHubGui") then
 end
 
 -- =================== CAU HINH ===================
+-- Base cu: OrbitRadius = 9.5, OrbitHeightOffset = 7.2, OrbitSpeed = 2.4
+-- Base cu: HeadOrbitRadius = 4.6, HeadOrbitHeight = 3.8, HeadOrbitSpeed = 3.4
 local CONFIG = {
 	LogoSize = 46,
-	OrbitRadius = 9.5,          -- Rong hon
-	OrbitHeightOffset = 7.2,    -- Cao hon
-	OrbitSpeed = 2.4,           -- Cham lai
-	HeadOrbitRadius = 4.6,      -- Vong quay quanh dau rong hon
-	HeadOrbitHeight = 3.8,      -- Cao hon dinh dau
-	HeadOrbitSpeed = 3.4,       -- Quay quanh dau cham lai
-	PullForce = 240,
-	FireSpeed = 145,
-	GrabRadius = 36,
+	OrbitRadius = 9.5 * 2,           -- Rong gap 2 lan (19.0)
+	OrbitHeightOffset = 7.2 * 1.3,   -- Cao gap 1.3 lan (9.36)
+	OrbitSpeed = 2.4 / 4,            -- Cham gap 4 lan (0.6)
+	HeadOrbitRadius = 4.6 * 2,       -- Rong gap 2 lan (9.2)
+	HeadOrbitHeight = 3.8 * 1.3,     -- Cao gap 1.3 lan (4.94)
+	HeadOrbitSpeed = 3.4 / 4,        -- Cham gap 4 lan (0.85)
+	PullForce = 180,
+	SniperSpeed = 340,               -- Toc do sieu nhanh cho 1 qua ngam ban
+	FireSpeed = 165,
 	OrbitalMinBombs = 3,
-	OrbitalRingRadius = 11.5,
-	OrbitalDropHeight = 15,
+	OrbitalRingRadius = 12.5,
+	OrbitalDropHeight = 16,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -45,11 +47,10 @@ local CONFIG = {
 local State = {
 	MenuOpen = false,
 	AimLockActive = false,
-	ControlBombActive = false,
 	UnlockCamActive = false,
-	AimPoint = nil,
 }
 
+-- Moi phan tu: { part = BasePart, headOrbit = bool, headAngle = number, mode = "orbit"|"sniper"|"launch"|"orbital", targetPos = Vector3|nil, phase = number }
 local Bombs = {}
 local OrbitAngle = 0
 local ActiveConnections = {}
@@ -146,7 +147,7 @@ local function findGrabbedOrNearbyBomb()
 	end
 
 	local bestPart = nil
-	local bestDist = 24
+	local bestDist = 26
 	for _, obj in ipairs(Workspace:GetDescendants()) do
 		if isBombInstance(obj) then
 			local d = (obj.Position - anchor).Magnitude
@@ -159,28 +160,27 @@ local function findGrabbedOrNearbyBomb()
 	return bestPart
 end
 
-local function getCurrentTargetPoint()
-	if State.AimPoint then
-		return State.AimPoint
-	end
+-- Lay diem ngay tam man hinh / tam ngam cua game
+local function getCrosshairTargetPoint()
 	local cam = Workspace.CurrentCamera
 	local char, root = getCharacterParts()
 	if cam then
-		local mousePos = UserInputService:GetMouseLocation()
-		local ray = cam:ViewportPointToRay(mousePos.X, mousePos.Y)
+		local vpSize = cam.ViewportSize
+		local centerScreen = Vector2.new(vpSize.X * 0.5, vpSize.Y * 0.5)
+		local ray = cam:ViewportPointToRay(centerScreen.X, centerScreen.Y)
 		local params = RaycastParams.new()
 		if char then
 			params.FilterDescendantsInstances = { char }
 			params.FilterType = Enum.RaycastFilterType.Exclude
 		end
-		local result = Workspace:Raycast(ray.Origin, ray.Direction * 250, params)
+		local result = Workspace:Raycast(ray.Origin, ray.Direction * 320, params)
 		if result then
 			return result.Position
 		end
-		return ray.Origin + ray.Direction * 45
+		return ray.Origin + ray.Direction * 75
 	end
 	if root then
-		return root.Position + root.CFrame.LookVector * 30
+		return root.Position + root.CFrame.LookVector * 45
 	end
 	return Vector3.zero
 end
@@ -190,18 +190,24 @@ local function moveBombToward(part, targetPos, speedOverride)
 	local diff = targetPos - part.Position
 	local dist = diff.Magnitude
 	if dist > 0.05 then
-		local speed = speedOverride or math.clamp(dist * 12, 20, CONFIG.PullForce)
+		local speed = speedOverride or math.clamp(dist * 10, 16, CONFIG.PullForce)
 		pcall(function()
 			part.AssemblyLinearVelocity = diff.Unit * speed
 		end)
 	end
 end
 
-local function applyCameraUnlock(enabled)
+local function applyCameraState()
 	pcall(function()
-		if enabled then
-			LocalPlayer.CameraMode = Enum.CameraMode.Classic
+		if State.AimLockActive then
+			-- Chuyen sang goc nhin thu 1 de di tam chuan
+			LocalPlayer.CameraMode = Enum.CameraMode.LockFirstPerson
 			LocalPlayer.CameraMinZoomDistance = 0.5
+			LocalPlayer.CameraMaxZoomDistance = 0.5
+		elseif State.UnlockCamActive then
+			-- Goc nhin thu 3 muot ma, khong bi giat khi cam bom
+			LocalPlayer.CameraMode = Enum.CameraMode.Classic
+			LocalPlayer.CameraMinZoomDistance = 4
 			LocalPlayer.CameraMaxZoomDistance = math.max(CONFIG.DefaultMaxZoom or 128, 128)
 		else
 			LocalPlayer.CameraMode = CONFIG.DefaultCameraMode or Enum.CameraMode.Classic
@@ -211,8 +217,9 @@ local function applyCameraUnlock(enabled)
 	end)
 end
 
--- =================== 5 CHUC NANG + UNLOCK CAM ===================
+-- =================== CAC CHUC NANG ===================
 
+-- Nap bom 👍: Quay rong gap 2, cao gap 1.3, cham gap 4
 local function actionNapBom()
 	local char, root, head = getCharacterParts()
 	if not char or (not root and not head) then
@@ -229,16 +236,17 @@ local function actionNapBom()
 		entry.headOrbit = true
 		entry.mode = "orbit"
 		entry.targetPos = nil
-		notify("noxass hub v1.1", "👍 Da nap bom quay rong, cao & cham quanh dau!", 2.5)
+		notify("noxass hub v1.1", "👍 Da nap bom (cham x4, cao x1.3, rong x2)!", 2.5)
 	end
 end
 
+-- Khai hoa 🔥: Ban cac qua bom da nap ve tam ngam
 local function actionKhaiHoa()
 	if #Bombs == 0 then
 		notify("noxass hub v1.1", "Chua co bom nao de khai hoa!", 2.5)
 		return
 	end
-	local dest = getCurrentTargetPoint()
+	local dest = getCrosshairTargetPoint()
 	local firedCount = 0
 	for _, entry in ipairs(Bombs) do
 		if entry.part and entry.part.Parent and not entry.part.Anchored then
@@ -251,36 +259,88 @@ local function actionKhaiHoa()
 	notify("noxass hub v1.1", "🔥 Khai hoa " .. tostring(firedCount) .. " qua bom!", 2.5)
 end
 
+-- Ngam ban 🌀: Bat -> vao goc nhin thu 1 de di tam; bam lan nua / bam ban -> ban 1 qua duy nhat toc do sieu nhanh
+local function fireSingleAimBomb()
+	local chosenIndex = nil
+	for i, entry in ipairs(Bombs) do
+		if entry.part and entry.part.Parent and not entry.part.Anchored then
+			chosenIndex = i
+			break
+		end
+	end
+
+	if not chosenIndex then
+		local fallback = findGrabbedOrNearbyBomb()
+		if fallback then
+			local added = addBomb(fallback, false)
+			if added then
+				chosenIndex = #Bombs
+			end
+		end
+	end
+
+	if not chosenIndex then
+		notify("noxass hub v1.1", "🌀 Khong co qua bom nao de ban!", 2.5)
+		return false
+	end
+
+	local entry = table.remove(Bombs, chosenIndex)
+	local dest = getCrosshairTargetPoint()
+	entry.headOrbit = false
+	entry.mode = "sniper"
+	entry.targetPos = dest
+	entry.phase = 0
+
+	-- Chay vong lap rieng cho 1 qua bom nay voi toc do sieu nhanh
+	local conn
+	conn = RunService.Heartbeat:Connect(function(dt)
+		entry.phase += dt
+		if not entry.part or not entry.part.Parent or entry.part.Anchored or entry.phase > 2.2 then
+			if conn then conn:Disconnect() end
+			return
+		end
+		local dir = dest - entry.part.Position
+		if dir.Magnitude > 0.25 then
+			pcall(function()
+				entry.part.AssemblyLinearVelocity = dir.Unit * CONFIG.SniperSpeed
+			end)
+		else
+			if conn then conn:Disconnect() end
+		end
+	end)
+	trackConnection(conn)
+
+	notify("noxass hub v1.1", "🌀 Da ban 1 qua duy nhat toc do sieu nhanh!", 2.5)
+	return true
+end
+
 local function toggleNgamBan()
-	State.AimLockActive = not State.AimLockActive
-	if State.AimLockActive then
-		State.AimPoint = getCurrentTargetPoint()
-		notify("noxass hub v1.1", "🌀 Da bat Ngam ban! Cham/click vi tri de chot muc tieu.", 3)
+	if not State.AimLockActive then
+		State.AimLockActive = true
+		applyCameraState()
+		notify("noxass hub v1.1", "🌀 Goc nhin thu 1! Di tam vao muc tieu roi bam Ngam ban lan nua hoac cham man hinh.", 3.5)
 	else
-		State.AimPoint = nil
-		notify("noxass hub v1.1", "🌀 Da tat Ngam ban.", 2)
+		fireSingleAimBomb()
+		State.AimLockActive = false
+		applyCameraState()
 	end
 end
 
-local function toggleDieuKhienBom()
-	State.ControlBombActive = not State.ControlBombActive
-	if State.ControlBombActive then
-		notify("noxass hub v1.1", "🤖 Da bat Dieu khien bom.", 2.5)
-	else
-		notify("noxass hub v1.1", "🤖 Da tat Dieu khien bom.", 2.5)
-	end
-end
-
+-- Unlock cam 📷: Mo goc nhin thu 3 muot ma, khong bi giat khi cam bom
 local function toggleUnlockCam()
 	State.UnlockCamActive = not State.UnlockCamActive
-	applyCameraUnlock(State.UnlockCamActive)
 	if State.UnlockCamActive then
-		notify("noxass hub v1.1", "📷 Da bat Unlock cam (goc nhin thu 3).", 2.5)
+		State.AimLockActive = false
+	end
+	applyCameraState()
+	if State.UnlockCamActive then
+		notify("noxass hub v1.1", "📷 Da bat Unlock cam (goc nhin thu 3 muot).", 2.5)
 	else
 		notify("noxass hub v1.1", "📷 Da tat Unlock cam.", 2.5)
 	end
 end
 
+-- Phao quy dao ☠️: Can >= 3 qua; N-1 qua toa vong tron + 1 qua roi giua
 local function actionPhaoQuyDao()
 	local validEntries = {}
 	for _, entry in ipairs(Bombs) do
@@ -294,7 +354,7 @@ local function actionPhaoQuyDao()
 		return
 	end
 
-	local centerTarget = getCurrentTargetPoint()
+	local centerTarget = getCrosshairTargetPoint()
 	local total = #validEntries
 	local ringCount = total - 1
 
@@ -306,7 +366,7 @@ local function actionPhaoQuyDao()
 			local angle = ((idx - 1) / math.max(ringCount, 1)) * (math.pi * 2)
 			local ringPos = centerTarget + Vector3.new(
 				math.cos(angle) * CONFIG.OrbitalRingRadius,
-				2.8,
+				3.0,
 				math.sin(angle) * CONFIG.OrbitalRingRadius
 			)
 			entry.targetPos = ringPos
@@ -355,10 +415,9 @@ LogoButton.Parent = ScreenGui
 addCorner(LogoButton, CONFIG.LogoSize / 2)
 addStroke(LogoButton, 2, true)
 
--- Menu xich len tren cao hon
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainMenuFrame"
-MainFrame.Size = UDim2.new(0, 248, 0, 326)
+MainFrame.Size = UDim2.new(0, 248, 0, 286)
 MainFrame.Position = UDim2.new(0, 76, 0.14, 0)
 MainFrame.BackgroundColor3 = CONFIG.Theme.BgDark
 MainFrame.Visible = false
@@ -421,6 +480,8 @@ Layout.FillDirection = Enum.FillDirection.Vertical
 Layout.SortOrder = Enum.SortOrder.LayoutOrder
 Layout.Parent = ListHolder
 
+local refreshCallbacks = {}
+
 local function makeButton(order, text, isToggle, getActiveFn, onClickFn)
 	local btn = Instance.new("TextButton")
 	btn.LayoutOrder = order
@@ -482,9 +543,12 @@ local function makeButton(order, text, isToggle, getActiveFn, onClickFn)
 
 	btn.MouseButton1Click:Connect(function()
 		onClickFn()
-		refresh()
+		for _, fn in ipairs(refreshCallbacks) do
+			fn()
+		end
 	end)
 
+	table.insert(refreshCallbacks, refresh)
 	refresh()
 	return refresh
 end
@@ -492,9 +556,8 @@ end
 makeButton(1, "Khai hỏa 🔥", false, nil, actionKhaiHoa)
 makeButton(2, "Nạp bom 👍", false, nil, actionNapBom)
 makeButton(3, "Ngắm bắn 🌀", true, function() return State.AimLockActive end, toggleNgamBan)
-makeButton(4, "Điều khiển bom 🤖", true, function() return State.ControlBombActive end, toggleDieuKhienBom)
-makeButton(5, "Pháo quỹ đạo ☠️", false, nil, actionPhaoQuyDao)
-makeButton(6, "Unlock cam 📷", true, function() return State.UnlockCamActive end, toggleUnlockCam)
+makeButton(4, "Pháo quỹ đạo ☠️", false, nil, actionPhaoQuyDao)
+makeButton(5, "Unlock cam 📷", true, function() return State.UnlockCamActive end, toggleUnlockCam)
 
 local function toggleMenu()
 	State.MenuOpen = not State.MenuOpen
@@ -513,18 +576,21 @@ CloseBtn.MouseButton1Click:Connect(function()
 	MainFrame.Visible = false
 end)
 
+-- Khi dang o goc nhin thu 1 cua Ngam ban, bam man hinh de ban luon 1 qua toc do sieu nhanh
 trackConnection(UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if not State.AimLockActive then return end
+	if gameProcessed then return end
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		if not gameProcessed then
-			State.AimPoint = getCurrentTargetPoint()
+		fireSingleAimBomb()
+		State.AimLockActive = false
+		applyCameraState()
+		for _, fn in ipairs(refreshCallbacks) do
+			fn()
 		end
 	end
 end))
 
 -- =================== VONG LAP CHINH ===================
-local lastScan = 0
-
 trackConnection(RunService.Heartbeat:Connect(function(dt)
 	local char, root, head = getCharacterParts()
 	if not char or (not root and not head) then return end
@@ -532,15 +598,16 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	local rootPos = (root and root.Position) or head.Position
 	local headPos = (head and head.Position) or (rootPos + Vector3.new(0, 2.2, 0))
 
-	if State.ControlBombActive and (os.clock() - lastScan) >= 0.45 then
-		lastScan = os.clock()
-		for _, obj in ipairs(Workspace:GetDescendants()) do
-			if isBombInstance(obj) and not getBombEntry(obj) then
-				if (obj.Position - rootPos).Magnitude <= CONFIG.GrabRadius then
-					addBomb(obj, false)
-				end
+	-- Duy tri trang thai camera on dinh khi Unlock cam dang bat
+	if State.UnlockCamActive and not State.AimLockActive then
+		pcall(function()
+			if LocalPlayer.CameraMode ~= Enum.CameraMode.Classic then
+				LocalPlayer.CameraMode = Enum.CameraMode.Classic
 			end
-		end
+			if LocalPlayer.CameraMinZoomDistance < 4 then
+				LocalPlayer.CameraMinZoomDistance = 4
+			end
+		end)
 	end
 
 	OrbitAngle = (OrbitAngle + CONFIG.OrbitSpeed * dt) % (math.pi * 2)
@@ -563,7 +630,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 				if entry.phase < 0.85 then
 					moveBombToward(part, entry.targetPos, CONFIG.FireSpeed * 0.85)
 				else
-					local dropPos = Vector3.new(entry.targetPos.X, entry.targetPos.Y - 15, entry.targetPos.Z)
+					local dropPos = Vector3.new(entry.targetPos.X, entry.targetPos.Y - 16, entry.targetPos.Z)
 					moveBombToward(part, dropPos, CONFIG.FireSpeed * 0.7)
 					if entry.phase > 2.4 then
 						entry.mode = "orbit"
@@ -579,7 +646,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 					math.sin(entry.headAngle) * CONFIG.HeadOrbitRadius
 				)
 				moveBombToward(part, p, CONFIG.PullForce)
-			elseif State.ControlBombActive then
+			else
 				local slice = (math.pi * 2) / math.max(total, 1)
 				local ang = OrbitAngle + slice * i
 				local p = rootPos + Vector3.new(
@@ -595,12 +662,13 @@ end))
 
 trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	Bombs = {}
-	State.AimPoint = nil
+	State.AimLockActive = false
+	for _, fn in ipairs(refreshCallbacks) do
+		fn()
+	end
 	if State.UnlockCamActive then
-		task.delay(0.2, function()
-			applyCameraUnlock(true)
-		end)
+		task.delay(0.25, applyCameraState)
 	end
 end))
 
-notify("noxass hub v1.1", "Da cap nhat vong quay rong/cao/cham, menu cao hon & Unlock cam!", 3.5)
+notify("noxass hub v1.1", "Da cap nhat vong quay cham x4/cao x1.3/rong x2, Ngam ban 1 qua & Unlock cam!", 3.5)
