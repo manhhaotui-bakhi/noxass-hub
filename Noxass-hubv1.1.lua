@@ -19,20 +19,21 @@ local CONFIG = {
 	LogoSize = 46,
 	OrbitRadius = 13.8,
 	OrbitHeightOffset = 9.2,
-	OrbitSpeed = 1.8,
+	OrbitSpeed = 1.9,
 	HeadOrbitRadius = 8.8,
 	HeadOrbitHeight = 5.8,
-	HeadOrbitSpeed = 1.8,
-	PullForce = 240,                 -- Giam luc keo de khong lam bom bi hat vang
+	HeadOrbitSpeed = 1.9,
+	PullForce = 320,
 	FirePower = 1000,
 	SummonCount = 10,
-	SummonRadius = 140,
+	SummonRadius = 160,
+	CatchRadius = 18,
 	AimBotLeadTime = 0.42,
 	AimBotSpeed = 1050,
-	GrabScanInterval = 0.16,
-	EspRefreshInterval = 0.7,
+	GrabScanInterval = 0.12,
+	EspRefreshInterval = 0.65,
 	AvoidRadius = 6.2,
-	AvoidPushSpeed = 16,
+	AvoidPushSpeed = 18,
 	-- Phao quy dao
 	OrbitalMinBombs = 2,
 	OrbitalClimbHeight = 24,
@@ -128,7 +129,7 @@ local function isIgnoredWorldPart(part)
 			return true
 		end
 	end
-	if part.Size.Magnitude > 50 then return true end
+	if part.Size.Magnitude > 18 then return true end
 	return false
 end
 
@@ -142,14 +143,12 @@ local function matchesProjectileKeyword(nameStr)
 		or string.find(s, "explosive")
 		or string.find(s, "grenade")
 		or string.find(s, "proj")
-		or string.find(s, "ammo")
-		or string.find(s, "orb")
-		or string.find(s, "ball")
-		or string.find(s, "toy")
-		or string.find(s, "item")
+		or string.find(s, "warhead")
+		or string.find(s, "nuke")
 end
 
-local function resolveProjectilePart(obj, allowLooseUnanchored)
+-- Chi nhan dung bom / rocket / missile / tnt / grenade / explosive
+local function resolveProjectilePart(obj, allowHeldInChar)
 	if not obj then return nil end
 
 	if obj:IsA("BasePart") then
@@ -164,12 +163,9 @@ local function resolveProjectilePart(obj, allowLooseUnanchored)
 			if matchesProjectileKeyword(parent.Name) then
 				return obj
 			end
-			if allowLooseUnanchored and (parent:IsA("Model") or parent:IsA("Folder") or parent:IsA("Tool")) then
+			if allowHeldInChar and (parent:IsA("Model") or parent:IsA("Folder") or parent:IsA("Tool")) then
 				return obj
 			end
-		end
-		if allowLooseUnanchored and obj.Parent == Workspace then
-			return obj
 		end
 		return nil
 	end
@@ -177,17 +173,14 @@ local function resolveProjectilePart(obj, allowLooseUnanchored)
 	if obj:IsA("Model") or obj:IsA("Tool") then
 		if Players:GetPlayerFromCharacter(obj) then return nil end
 		local nameMatched = matchesProjectileKeyword(obj.Name)
+		if not nameMatched and not allowHeldInChar then return nil end
 		local primary = obj:IsA("Model") and obj.PrimaryPart or nil
 		if primary and primary:IsA("BasePart") and not isIgnoredWorldPart(primary) then
-			if nameMatched or matchesProjectileKeyword(primary.Name) or allowLooseUnanchored then
-				return primary
-			end
+			return primary
 		end
 		for _, desc in ipairs(obj:GetDescendants()) do
 			if desc:IsA("BasePart") and not isIgnoredWorldPart(desc) then
-				if nameMatched or matchesProjectileKeyword(desc.Name) or allowLooseUnanchored then
-					return desc
-				end
+				return desc
 			end
 		end
 	end
@@ -216,17 +209,17 @@ local function scanAllProjectilesForEsp()
 	local function checkContainer(container, deep)
 		if not container then return end
 		for _, obj in ipairs(container:GetChildren()) do
-			local p = resolveProjectilePart(obj, true)
+			local p = resolveProjectilePart(obj, false)
 			if p then
 				pushPart(p)
 			elseif obj:IsA("Model") or obj:IsA("Folder") then
 				for _, child in ipairs(obj:GetChildren()) do
-					local cp = resolveProjectilePart(child, true)
+					local cp = resolveProjectilePart(child, false)
 					if cp then
 						pushPart(cp)
 					elseif deep and (child:IsA("Model") or child:IsA("Folder")) then
 						for _, sub in ipairs(child:GetChildren()) do
-							local sp = resolveProjectilePart(sub, true)
+							local sp = resolveProjectilePart(sub, false)
 							if sp then
 								pushPart(sp)
 							end
@@ -241,9 +234,8 @@ local function scanAllProjectilesForEsp()
 	checkContainer(Workspace:FindFirstChild("Rockets"), true)
 	checkContainer(Workspace:FindFirstChild("Missiles"), true)
 	checkContainer(Workspace:FindFirstChild("Active"), true)
-	checkContainer(Workspace:FindFirstChild("Parts"), false)
 	checkContainer(Workspace:FindFirstChild("Items"), true)
-	checkContainer(Workspace, false)
+	checkContainer(Workspace, true)
 	return found
 end
 
@@ -260,7 +252,7 @@ local function refreshEspPinkBorders()
 				hl.Name = "NoxassPinkEsp_" .. tostring(idx)
 				hl.Adornee = adorneeTarget
 				hl.FillColor = CONFIG.Theme.PinkEsp
-				hl.FillTransparency = 0.68
+				hl.FillTransparency = 0.65
 				hl.OutlineColor = CONFIG.Theme.PinkEsp
 				hl.OutlineTransparency = 0
 				hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
@@ -312,7 +304,7 @@ local function addBomb(part, headOrbit, bypassCap)
 		launchDir = nil,
 		aimTargetPart = nil,
 		phase = 0,
-		captureGrace = 0.35, -- Giu tay grab em, tranh bi hat văng
+		captureGrace = 0.25,
 		dodgeTimer = 0,
 		dodgeDir = Vector3.zero,
 		slotIndex = #Bombs + 1,
@@ -323,47 +315,65 @@ local function addBomb(part, headOrbit, bypassCap)
 	return entry
 end
 
--- Chi lay bom/rocket khi dang grab hoac o sat tay (khong hut xa, khong hat văng)
+-- Bat bom/rocket khi grab hoac vua spawn/bay gan nhan vat
 local function getGrabbedBombs()
 	local char, root, head = getCharacterParts()
 	local found = {}
+	local seen = {}
 	if not char then return found end
 
-	local rightHand = char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm")
-	local leftHand = char:FindFirstChild("LeftHand") or char:FindFirstChild("Left Arm")
+	local function push(p)
+		if p and not seen[p] then
+			seen[p] = true
+			table.insert(found, p)
+		end
+	end
 
 	for _, item in ipairs(char:GetChildren()) do
 		local resolved = resolveProjectilePart(item, true)
 		if resolved then
-			table.insert(found, resolved)
+			push(resolved)
 		elseif item:IsA("Tool") then
 			for _, desc in ipairs(item:GetDescendants()) do
 				local p = resolveProjectilePart(desc, true)
 				if p then
-					table.insert(found, p)
+					push(p)
 				end
 			end
 		end
 	end
 
-	local handPoints = {}
-	if rightHand then table.insert(handPoints, rightHand.Position) end
-	if leftHand then table.insert(handPoints, leftHand.Position) end
-	if #handPoints == 0 then
-		local anchor = (head and head.Position) or (root and root.Position)
-		if anchor then table.insert(handPoints, anchor) end
-	end
-
-	for _, obj in ipairs(Workspace:GetChildren()) do
-		local p = resolveProjectilePart(obj, true)
-		if p then
-			for _, hp in ipairs(handPoints) do
-				if (p.Position - hp).Magnitude <= 7.5 then
-					table.insert(found, p)
-					break
+	local anchor = (root and root.Position) or (head and head.Position)
+	if anchor then
+		local function scanNearContainer(container, deep)
+			if not container then return end
+			for _, obj in ipairs(container:GetChildren()) do
+				local p = resolveProjectilePart(obj, false)
+				if p and (p.Position - anchor).Magnitude <= CONFIG.CatchRadius then
+					push(p)
+				elseif obj:IsA("Model") or obj:IsA("Folder") then
+					for _, child in ipairs(obj:GetChildren()) do
+						local cp = resolveProjectilePart(child, false)
+						if cp and (cp.Position - anchor).Magnitude <= CONFIG.CatchRadius then
+							push(cp)
+						elseif deep and (child:IsA("Model") or child:IsA("Folder")) then
+							for _, sub in ipairs(child:GetChildren()) do
+								local sp = resolveProjectilePart(sub, false)
+								if sp and (sp.Position - anchor).Magnitude <= CONFIG.CatchRadius then
+									push(sp)
+								end
+							end
+						end
+					end
 				end
 			end
 		end
+
+		scanNearContainer(Workspace:FindFirstChild("Bombs"), true)
+		scanNearContainer(Workspace:FindFirstChild("Rockets"), true)
+		scanNearContainer(Workspace:FindFirstChild("Missiles"), true)
+		scanNearContainer(Workspace:FindFirstChild("Active"), true)
+		scanNearContainer(Workspace, true)
 	end
 
 	return found
@@ -371,29 +381,37 @@ end
 
 local function scanSummonCandidates(limit)
 	local found = {}
+	local seen = {}
 	local char, root, head = getCharacterParts()
 	local anchor = (root and root.Position) or (head and head.Position) or Vector3.zero
 	local maxCheck = math.max((limit or 10) * 6, 60)
+
+	local function push(p)
+		if p and not seen[p] then
+			seen[p] = true
+			table.insert(found, p)
+		end
+	end
 
 	local function collectFromContainer(container, deep)
 		if not container or #found >= maxCheck then return end
 		for _, obj in ipairs(container:GetChildren()) do
 			if #found >= maxCheck then break end
-			local p = resolveProjectilePart(obj, true)
+			local p = resolveProjectilePart(obj, false)
 			if p and (p.Position - anchor).Magnitude <= CONFIG.SummonRadius then
-				table.insert(found, p)
+				push(p)
 			elseif obj:IsA("Model") or obj:IsA("Folder") then
 				for _, child in ipairs(obj:GetChildren()) do
 					if #found >= maxCheck then break end
-					local cp = resolveProjectilePart(child, true)
+					local cp = resolveProjectilePart(child, false)
 					if cp and (cp.Position - anchor).Magnitude <= CONFIG.SummonRadius then
-						table.insert(found, cp)
+						push(cp)
 					elseif deep and (child:IsA("Model") or child:IsA("Folder")) then
 						for _, sub in ipairs(child:GetChildren()) do
 							if #found >= maxCheck then break end
-							local sp = resolveProjectilePart(sub, true)
+							local sp = resolveProjectilePart(sub, false)
 							if sp and (sp.Position - anchor).Magnitude <= CONFIG.SummonRadius then
-								table.insert(found, sp)
+								push(sp)
 							end
 						end
 					end
@@ -407,8 +425,7 @@ local function scanSummonCandidates(limit)
 	collectFromContainer(Workspace:FindFirstChild("Missiles"), true)
 	collectFromContainer(Workspace:FindFirstChild("Active"), true)
 	collectFromContainer(Workspace:FindFirstChild("Items"), true)
-	collectFromContainer(Workspace:FindFirstChild("Parts"), false)
-	collectFromContainer(Workspace, false)
+	collectFromContainer(Workspace, true)
 	return found
 end
 
@@ -469,18 +486,18 @@ local function moveBombSmooth(part, targetPos, maxSpeed, dodgeVec, gentleCapture
 
 	local desiredVel = Vector3.zero
 	if dist > 0.35 then
-		local capSpeed = gentleCapture and math.min(maxSpeed, 38) or math.min(maxSpeed, 95)
-		local dampSpeed = math.clamp(dist * (gentleCapture and 3.0 or 5.5), 4, capSpeed)
+		local capSpeed = gentleCapture and math.min(maxSpeed, 65) or math.min(maxSpeed, 145)
+		local dampSpeed = math.clamp(dist * (gentleCapture and 4.5 or 7.5), 8, capSpeed)
 		desiredVel = toTarget.Unit * dampSpeed
 	end
 
 	if dodgeVec and dodgeVec.Magnitude > 0.01 then
-		desiredVel = desiredVel + (dodgeVec.Unit * (gentleCapture and 4 or CONFIG.AvoidPushSpeed))
+		desiredVel = desiredVel + (dodgeVec.Unit * (gentleCapture and 6 or CONFIG.AvoidPushSpeed))
 	end
 
 	pcall(function()
 		local curVel = part.AssemblyLinearVelocity
-		local alpha = gentleCapture and 0.18 or 0.32
+		local alpha = gentleCapture and 0.25 or 0.42
 		part.AssemblyLinearVelocity = curVel:Lerp(desiredVel, alpha)
 		part.AssemblyAngularVelocity = part.AssemblyAngularVelocity:Lerp(Vector3.zero, alpha)
 	end)
@@ -558,7 +575,7 @@ local function toggleNapBom()
 		for _, b in ipairs(getGrabbedBombs()) do
 			addBomb(b, true)
 		end
-		notify("noxass hub v1", "👍 Bật Nạp bom: grab nhẹ & nạp êm!", 2.5)
+		notify("noxass hub v1", "👍 Bật Nạp bom: grab & nạp bom/rocket mượt!", 2.5)
 	else
 		notify("noxass hub v1", "👍 Tắt Nạp bom.", 2.5)
 	end
@@ -579,7 +596,7 @@ local function actionTrieuHoi10Bom()
 	end
 
 	local countNow = math.min(#Bombs, CONFIG.SummonCount)
-	notify("noxass hub v1", "💣 Triệu hồi & nạp " .. tostring(addedCount) .. " quả (đang có " .. tostring(countNow) .. "/10)!", 3)
+	notify("noxass hub v1", "💣 Triệu hồi & nạp " .. tostring(addedCount) .. " quả bom/rocket (đang có " .. tostring(countNow) .. "/10)!", 3)
 end
 
 local function actionAimBot()
@@ -1304,4 +1321,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	end
 end))
 
-notify("noxass hub v1", "Sẵn sàng v1! Kéo thả được menu, grab êm không hất & có ESP viền hồng!", 3.5)
+notify("noxass hub v1", "Sẵn sàng v1! Đã lọc chuẩn ESP viền hồng, triệu hồi bom/rocket & nạp mượt!", 3.5)
