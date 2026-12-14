@@ -21,14 +21,13 @@ local CONFIG = {
 	HeadOrbitSpeed = 1.9,
 	PullForce = 400,
 	FirePower = 1000,
-	NearBombRadius = 22,
-	NearBombInterval = 0.25,
+	SummonCount = 10,                -- Trieu hoi & nap 10 qua bom
+	AimBotLeadTime = 0.42,           -- Doan huong di chuyen sap toi cua muc tieu
+	AimBotSpeed = 1050,
+	NearBombRadius = 24,
+	NearBombInterval = 0.35,
 	AvoidRadius = 4.5,
 	AvoidPushSpeed = 24,
-	-- Diem & gioi han so luong bom (10 diem / qua; mac dinh 100 diem = 10 qua; Unlock point = 1000 diem = 100 qua)
-	PointsPerBomb = 10,
-	BaseMaxPoints = 100,
-	UnlockedMaxPoints = 1000,
 	-- Phao quy dao (3s chon vi tri + xoay vong 3s)
 	OrbitalMinBombs = 2,
 	OrbitalClimbHeight = 24,
@@ -67,11 +66,11 @@ local State = {
 	NapBomActive = false,
 	TuDongNapActive = false,
 	UnlockCamActive = false,
-	UnlockPointActive = false,
 	OrbitalRunning = false,
 	PrimalRunning = false,
 }
 
+-- mode: "orbit" | "fire" | "orbital" | "primal_spin" | "primal_aim" | "aimbot"
 local Bombs = {}
 local OrbitAngle = 0
 local ActiveConnections = {}
@@ -101,11 +100,6 @@ end
 local function trackConnection(conn)
 	table.insert(ActiveConnections, conn)
 	return conn
-end
-
-local function getMaxAllowedBombs()
-	local maxPts = State.UnlockPointActive and CONFIG.UnlockedMaxPoints or CONFIG.BaseMaxPoints
-	return math.floor(maxPts / CONFIG.PointsPerBomb)
 end
 
 local function getCharacterParts()
@@ -145,7 +139,6 @@ local function matchesProjectileKeyword(nameStr)
 		or string.find(s, "ball")
 end
 
--- Tra ve BasePart hop le cho rocket/missile/bomb/vat pham co the nem/no
 local function resolveProjectilePart(obj, allowLooseUnanchored)
 	if not obj then return nil end
 
@@ -228,7 +221,7 @@ local function addBomb(part, headOrbit, bypassCap)
 		end
 		return existing
 	end
-	if not bypassCap and #Bombs >= getMaxAllowedBombs() then
+	if not bypassCap and #Bombs >= 100 then
 		return nil
 	end
 	local entry = {
@@ -250,7 +243,6 @@ local function addBomb(part, headOrbit, bypassCap)
 	return entry
 end
 
--- Bat bom/rocket khi grab (ho tro nap nhieu lan lien tiep)
 local function getGrabbedBombs()
 	local char, root, head = getCharacterParts()
 	local found = {}
@@ -258,7 +250,6 @@ local function getGrabbedBombs()
 
 	local rightHand = char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm")
 	local leftHand = char:FindFirstChild("LeftHand") or char:FindFirstChild("Left Arm")
-	local anchor = (rightHand and rightHand.Position) or (leftHand and leftHand.Position) or (head and head.Position) or (root and root.Position)
 
 	for _, item in ipairs(char:GetChildren()) do
 		local resolved = resolveProjectilePart(item, true)
@@ -274,11 +265,13 @@ local function getGrabbedBombs()
 		end
 	end
 
-	-- Kiem tra vat gan tay (khi grab/cam tren tay)
 	local handPoints = {}
 	if rightHand then table.insert(handPoints, rightHand.Position) end
 	if leftHand then table.insert(handPoints, leftHand.Position) end
-	if #handPoints == 0 and anchor then table.insert(handPoints, anchor) end
+	if #handPoints == 0 then
+		local anchor = (head and head.Position) or (root and root.Position)
+		if anchor then table.insert(handPoints, anchor) end
+	end
 
 	for _, obj in ipairs(Workspace:GetChildren()) do
 		local p = resolveProjectilePart(obj, false)
@@ -295,6 +288,7 @@ local function getGrabbedBombs()
 	return found
 end
 
+-- Quet nhe quanh nguoi (khong quet full map lien tuc de khong lag)
 local function scanNearBombsLight(originPos, radius)
 	local found = {}
 	local function checkContainer(container)
@@ -336,6 +330,16 @@ local function getOtherPlayerRoots()
 		end
 	end
 	return targets
+end
+
+local function predictTargetPoint(targetRoot, leadTime)
+	if not targetRoot or not targetRoot.Parent then return nil end
+	local vel = Vector3.zero
+	pcall(function()
+		vel = targetRoot.AssemblyLinearVelocity
+	end)
+	local horizVel = Vector3.new(vel.X, math.clamp(vel.Y * 0.35, -12, 12), vel.Z)
+	return targetRoot.Position + (horizVel * (leadTime or CONFIG.AimBotLeadTime))
 end
 
 local function getCrosshairAimData()
@@ -473,22 +477,143 @@ local function toggleNapBom()
 	end
 end
 
+-- Tu dong nap nhe nhang, khong gay lag
 local function toggleTuDongNap()
 	State.TuDongNapActive = not State.TuDongNapActive
 	if State.TuDongNapActive then
-		notify("noxass hub v1.1", "🧲 Bat Tu dong nap: trieu hoi bom tu nap!", 2.5)
+		local char, root, head = getCharacterParts()
+		local anchor = (root and root.Position) or (head and head.Position)
+		if anchor then
+			for _, b in ipairs(scanNearBombsLight(anchor, CONFIG.NearBombRadius)) do
+				addBomb(b, false)
+			end
+		end
+		notify("noxass hub v1.1", "🧲 Bat Tu dong nap (che do nhe, khong lag)!", 2.5)
 	else
 		notify("noxass hub v1.1", "🧲 Tat Tu dong nap.", 2.5)
 	end
 end
 
-local function toggleUnlockPoint()
-	State.UnlockPointActive = not State.UnlockPointActive
-	if State.UnlockPointActive then
-		notify("noxass hub v1.1", "⚡ Unlock point ON: toi da 1000 diem (100 qua)!", 3)
-	else
-		notify("noxass hub v1.1", "⚡ Unlock point OFF: 100 diem (10 qua).", 2.5)
+-- Trieu hoi 10 qua bom & nap vao luon
+local function actionTrieuHoi10Bom()
+	local char, root, head = getCharacterParts()
+	local anchor = (root and root.Position) or (head and head.Position) or Vector3.zero
+	local candidates = scanNearBombsLight(anchor, 95)
+	local addedCount = 0
+
+	for _, part in ipairs(candidates) do
+		if addedCount >= CONFIG.SummonCount then break end
+		if not getBombEntry(part) then
+			local e = addBomb(part, false)
+			if e then
+				addedCount += 1
+			end
+		end
 	end
+
+	-- Neu van chua du 10 qua, gom them qua dang co trong danh sach orbit
+	local totalReady = math.min(#Bombs, CONFIG.SummonCount)
+	notify("noxass hub v1.1", "💣 Đã triệu hồi & nạp " .. tostring(addedCount) .. " quả mới (tổng: " .. tostring(totalReady) .. "/10)!", 3)
+end
+
+-- Aim bot 🎯: lay 1 qua, aim vao 2 nguoi bat ky, doan huong ho sap di va ban vao do
+local function actionAimBot()
+	local chosenIndex = nil
+	for i, entry in ipairs(Bombs) do
+		if entry.part and entry.part.Parent and not entry.part.Anchored then
+			chosenIndex = i
+			break
+		end
+	end
+
+	if not chosenIndex then
+		local char, root, head = getCharacterParts()
+		local anchor = (root and root.Position) or (head and head.Position) or Vector3.zero
+		local near = scanNearBombsLight(anchor, 40)
+		if near[1] then
+			local added = addBomb(near[1], false, true)
+			if added then
+				chosenIndex = #Bombs
+			end
+		end
+	end
+
+	if not chosenIndex then
+		notify("noxass hub v1.1", "🎯 Không có quả bom nào để bắn!", 2.5)
+		return
+	end
+
+	local targets = getOtherPlayerRoots()
+	if #targets == 0 then
+		notify("noxass hub v1.1", "🎯 Không tìm thấy người chơi khác để aim!", 2.5)
+		return
+	end
+
+	-- Chon toi da 2 nguoi bat ky
+	local pool = {}
+	for _, t in ipairs(targets) do table.insert(pool, t) end
+	local picked = {}
+	local pickCount = math.min(2, #pool)
+	for _ = 1, pickCount do
+		local rIdx = math.random(1, #pool)
+		table.insert(picked, table.remove(pool, rIdx))
+	end
+
+	-- Tinh diem doan huong sap toi cua 1 hoac 2 nguoi duoc chon
+	local predictedPoints = {}
+	for _, pRoot in ipairs(picked) do
+		local pt = predictTargetPoint(pRoot, CONFIG.AimBotLeadTime)
+		if pt then
+			table.insert(predictedPoints, pt)
+		end
+	end
+
+	local aimPoint
+	if #predictedPoints >= 2 then
+		aimPoint = (predictedPoints[1] + predictedPoints[2]) * 0.5
+	elseif #predictedPoints == 1 then
+		aimPoint = predictedPoints[1]
+	else
+		aimPoint = select(1, getCrosshairAimData())
+	end
+
+	local entry = table.remove(Bombs, chosenIndex)
+	entry.headOrbit = false
+	entry.mode = "aimbot"
+	entry.phase = 0
+
+	local conn
+	conn = RunService.Heartbeat:Connect(function(dt)
+		entry.phase += dt
+		if not entry.part or not entry.part.Parent or entry.part.Anchored or entry.phase > 2.2 then
+			if conn then conn:Disconnect() end
+			return
+		end
+
+		local liveGoal = aimPoint
+		if #picked == 1 and picked[1] and picked[1].Parent then
+			liveGoal = predictTargetPoint(picked[1], CONFIG.AimBotLeadTime) or aimPoint
+		elseif #picked >= 2 then
+			local p1 = picked[1] and picked[1].Parent and predictTargetPoint(picked[1], CONFIG.AimBotLeadTime)
+			local p2 = picked[2] and picked[2].Parent and predictTargetPoint(picked[2], CONFIG.AimBotLeadTime)
+			if p1 and p2 then
+				liveGoal = (p1 + p2) * 0.5
+			elseif p1 or p2 then
+				liveGoal = p1 or p2
+			end
+		end
+
+		local delta = liveGoal - entry.part.Position
+		if delta.Magnitude > 0.2 then
+			pcall(function()
+				entry.part.AssemblyLinearVelocity = delta.Unit * CONFIG.AimBotSpeed
+				entry.part.AssemblyAngularVelocity = Vector3.zero
+			end)
+		end
+	end)
+	trackConnection(conn)
+
+	notify("noxass hub v1.1", "🎯 Aim bot đã khóa " .. tostring(pickCount) .. " mục tiêu & đoán hướng bắn!", 2.5)
 end
 
 local function actionPhaoQuyDao()
@@ -587,7 +712,7 @@ local function toggleUnlockCam()
 	end
 end
 
--- =================== GIAO DIEN (VIEN XAM & XAM NHAT) ===================
+-- =================== GIAO DIEN (VIEN XAM & XAM NHAT, MENU NGAN CO CUON) ===================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "NoxassHubGui"
 ScreenGui.ResetOnSpawn = false
@@ -624,9 +749,10 @@ LogoButton.Parent = ScreenGui
 addCorner(LogoButton, CONFIG.LogoSize / 2)
 addStroke(LogoButton, 2, true)
 
+-- Menu ngan gon (cao 220) co the vuot len/xuong
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainMenuFrame"
-MainFrame.Size = UDim2.new(0, 248, 0, 366)
+MainFrame.Size = UDim2.new(0, 246, 0, 220)
 MainFrame.Position = UDim2.new(0, 76, 0.065, 0)
 MainFrame.BackgroundColor3 = CONFIG.Theme.BgDark
 MainFrame.Visible = false
@@ -636,7 +762,7 @@ addCorner(MainFrame, 14)
 addStroke(MainFrame, 1.8, false)
 
 local HeaderFrame = Instance.new("Frame")
-HeaderFrame.Size = UDim2.new(1, 0, 0, 44)
+HeaderFrame.Size = UDim2.new(1, 0, 0, 42)
 HeaderFrame.BackgroundColor3 = CONFIG.Theme.BgCard
 HeaderFrame.BorderSizePixel = 0
 HeaderFrame.Parent = MainFrame
@@ -644,8 +770,8 @@ addCorner(HeaderFrame, 14)
 addStroke(HeaderFrame, 1.2, true)
 
 local TitleLabel = Instance.new("TextLabel")
-TitleLabel.Size = UDim2.new(1, -44, 0, 20)
-TitleLabel.Position = UDim2.new(0, 12, 0, 5)
+TitleLabel.Size = UDim2.new(1, -44, 0, 19)
+TitleLabel.Position = UDim2.new(0, 12, 0, 4)
 TitleLabel.BackgroundTransparency = 1
 TitleLabel.Text = "💣 noxass hub"
 TitleLabel.TextColor3 = CONFIG.Theme.TextMain
@@ -655,8 +781,8 @@ TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
 TitleLabel.Parent = HeaderFrame
 
 local VersionLabel = Instance.new("TextLabel")
-VersionLabel.Size = UDim2.new(1, -44, 0, 14)
-VersionLabel.Position = UDim2.new(0, 13, 0, 24)
+VersionLabel.Size = UDim2.new(1, -44, 0, 13)
+VersionLabel.Position = UDim2.new(0, 13, 0, 23)
 VersionLabel.BackgroundTransparency = 1
 VersionLabel.Text = "v1.1"
 VersionLabel.TextColor3 = CONFIG.Theme.TextSub
@@ -677,11 +803,25 @@ CloseBtn.Parent = HeaderFrame
 addCorner(CloseBtn, 8)
 addStroke(CloseBtn, 1.2, true)
 
+local ScrollHolder = Instance.new("ScrollingFrame")
+ScrollHolder.Name = "MenuScrollHolder"
+ScrollHolder.Size = UDim2.new(1, -14, 1, -50)
+ScrollHolder.Position = UDim2.new(0, 7, 0, 46)
+ScrollHolder.BackgroundTransparency = 1
+ScrollHolder.BorderSizePixel = 0
+ScrollHolder.ScrollBarThickness = 4
+ScrollHolder.ScrollBarImageColor3 = CONFIG.Theme.BorderLightGray
+ScrollHolder.ScrollingDirection = Enum.ScrollingDirection.Y
+ScrollHolder.ElasticBehavior = Enum.ElasticBehavior.Always
+ScrollHolder.CanvasSize = UDim2.new(0, 0, 0, 0)
+ScrollHolder.AutomaticCanvasSize = Enum.AutomaticSize.Y
+ScrollHolder.Parent = MainFrame
+
 local ListHolder = Instance.new("Frame")
-ListHolder.Size = UDim2.new(1, -20, 1, -56)
-ListHolder.Position = UDim2.new(0, 10, 0, 50)
+ListHolder.Size = UDim2.new(1, -6, 0, 0)
+ListHolder.AutomaticSize = Enum.AutomaticSize.Y
 ListHolder.BackgroundTransparency = 1
-ListHolder.Parent = MainFrame
+ListHolder.Parent = ScrollHolder
 
 local Layout = Instance.new("UIListLayout")
 Layout.Padding = UDim.new(0, 6)
@@ -694,7 +834,7 @@ local refreshCallbacks = {}
 local function makeButton(order, text, isToggle, getActiveFn, onClickFn)
 	local btn = Instance.new("TextButton")
 	btn.LayoutOrder = order
-	btn.Size = UDim2.new(1, 0, 0, 36)
+	btn.Size = UDim2.new(1, 0, 0, 35)
 	btn.BackgroundColor3 = CONFIG.Theme.BgBtn
 	btn.Text = ""
 	btn.AutoButtonColor = false
@@ -765,10 +905,11 @@ end
 makeButton(1, "Khai hỏa 🔥", false, nil, actionKhaiHoa)
 makeButton(2, "Nạp bom 👍", true, function() return State.NapBomActive end, toggleNapBom)
 makeButton(3, "Tự động nạp 🧲", true, function() return State.TuDongNapActive end, toggleTuDongNap)
-makeButton(4, "Pháo quỹ đạo ☠️", false, nil, actionPhaoQuyDao)
-makeButton(5, "Bom nguyên thủy 🤓", false, nil, actionBomNguyenThuy)
-makeButton(6, "Unlock point ⚡", true, function() return State.UnlockPointActive end, toggleUnlockPoint)
-makeButton(7, "Unlock cam 📷", true, function() return State.UnlockCamActive end, toggleUnlockCam)
+makeButton(4, "Triệu hồi 10 quả bom 💣", false, nil, actionTrieuHoi10Bom)
+makeButton(5, "Aim bot 🎯", false, nil, actionAimBot)
+makeButton(6, "Pháo quỹ đạo ☠️", false, nil, actionPhaoQuyDao)
+makeButton(7, "Bom nguyên thủy 🤓", false, nil, actionBomNguyenThuy)
+makeButton(8, "Unlock cam 📷", true, function() return State.UnlockCamActive end, toggleUnlockCam)
 
 LogoButton.MouseButton1Click:Connect(function()
 	State.MenuOpen = not State.MenuOpen
@@ -779,20 +920,6 @@ CloseBtn.MouseButton1Click:Connect(function()
 	State.MenuOpen = false
 	MainFrame.Visible = false
 end)
-
--- Khi trieu hoi bom/rocket moi, neu bat Tu dong nap thi nap ngay
-trackConnection(Workspace.DescendantAdded:Connect(function(desc)
-	if not State.TuDongNapActive then return end
-	if desc:IsA("BasePart") or desc:IsA("Model") or desc:IsA("Tool") then
-		task.delay(0.1, function()
-			if not State.TuDongNapActive then return end
-			local p = resolveProjectilePart(desc, false)
-			if p and not getBombEntry(p) then
-				addBomb(p, false)
-			end
-		end)
-	end
-end))
 
 -- =================== VONG LAP CHINH ===================
 local nearScanAccum = 0
@@ -817,9 +944,9 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end)
 	end
 
-	-- Nap bom (ON): grab lan 1, lan 2, lan 3... va bom o gan deu tu nap
+	-- Nap bom (ON): grab lan 1, lan 2, lan 3... va bom o gan
 	grabScanAccum += dt
-	if State.NapBomActive and grabScanAccum >= 0.06 then
+	if State.NapBomActive and grabScanAccum >= 0.08 then
 		grabScanAccum = 0
 		for _, b in ipairs(getGrabbedBombs()) do
 			if not getBombEntry(b) then
@@ -962,7 +1089,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 				entry.phase += dt
 				local aimPos = nil
 				if entry.aimTargetPart and entry.aimTargetPart.Parent then
-					aimPos = entry.aimTargetPart.Position
+					aimPos = predictTargetPoint(entry.aimTargetPart, 0.25)
 				end
 				local dir
 				if aimPos then
@@ -1068,4 +1195,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	end
 end))
 
-notify("noxass hub v1.1", "Da fix UI Unlock point, grab nhieu lan & tu dong nap khi trieu hoi!", 3.5)
+notify("noxass hub v1.1", "Sẵn sàng! Triệu hồi 10 bom, Aim bot đoán hướng & menu cuộn gọn!", 3.5)
