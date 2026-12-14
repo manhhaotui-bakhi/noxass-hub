@@ -17,12 +17,13 @@ end
 -- =================== CAU HINH ===================
 local CONFIG = {
 	LogoSize = 46,
-	OrbitRadius = 16.5,
-	OrbitHeightOffset = 10.2,
+	OrbitRadius = 17.5,
+	OrbitHeightOffset = 10.8,
 	OrbitSpeed = 1.85,
-	HeadOrbitRadius = 10.5,
-	HeadOrbitHeight = 6.6,
+	HeadOrbitRadius = 12.0,
+	HeadOrbitHeight = 7.2,
 	HeadOrbitSpeed = 1.85,
+	SelfSafeRadius = 11.0,           -- Vung an toan quanh ban than de chong dao/bom dam trung
 	PullForce = 320,
 	FirePower = 1000,
 	CatchHandRadius = 9.5,
@@ -364,9 +365,24 @@ local function hookPartObstacleStop(entry, part)
 	entry.touchHooked = true
 	local conn = part.Touched:Connect(function(hit)
 		if not hit or not hit:IsA("BasePart") then return end
+		local char = LocalPlayer.Character
+		-- Neu cham vao nguoi minh khi dang quay quanh nguoi -> day ra xa ngay, khong de dam trung
+		if char and hit:IsDescendantOf(char) then
+			if entry.mode == "orbit" then
+				local _, root, head = getCharacterParts()
+				local anchor = (root and root.Position) or (head and head.Position)
+				if anchor then
+					local away = part.Position - anchor
+					local awayDir = away.Magnitude > 0.05 and away.Unit or Vector3.new(0, 1, 0)
+					pcall(function()
+						part.AssemblyLinearVelocity = awayDir * 65 + Vector3.new(0, 18, 0)
+						part.AssemblyAngularVelocity = Vector3.zero
+					end)
+				end
+			end
+			return
+		end
 		if hit.Anchored or hit.Size.Magnitude >= 5 then
-			local char = LocalPlayer.Character
-			if char and hit:IsDescendantOf(char) then return end
 			for _, plr in ipairs(Players:GetPlayers()) do
 				if plr.Character and hit:IsDescendantOf(plr.Character) then
 					return
@@ -417,7 +433,6 @@ local function addBomb(part, headOrbit, bypassCap)
 	return entry
 end
 
--- Bat bom/rocket/dao phay khi dang grab/cam hoac thao tac nut nem/cam ben phai
 local function getGrabbedBombsOnly()
 	local char, root, head = getCharacterParts()
 	local found = {}
@@ -533,7 +548,33 @@ local function isBlockedAhead(part, targetPos)
 	return false
 end
 
-local function moveBombSmooth(part, targetPos, maxSpeed, dodgeVec, gentleCapture, entry)
+-- Chong dao/bom quay quanh nguoi dam trung ban than
+local function applySelfSafetyGuard(part, desiredVel, selfAnchor)
+	if not part or not part.Parent or not selfAnchor then return desiredVel end
+	local toPart = part.Position - selfAnchor
+	local dist = toPart.Magnitude
+	local outDir = dist > 0.05 and toPart.Unit or Vector3.new(0, 1, 0)
+
+	-- Neu dang o trong vung nguy hiem quanh nguoi hoac van toc huong vao nguoi minh -> day ra xa
+	if dist < CONFIG.SelfSafeRadius then
+		local pushStrength = math.clamp((CONFIG.SelfSafeRadius - dist) * 14, 35, 110)
+		return outDir * pushStrength + Vector3.new(0, 8, 0)
+	end
+
+	if desiredVel.Magnitude > 0.1 and desiredVel.Unit:Dot(-outDir) > 0.25 then
+		local tangent = desiredVel - (-outDir * desiredVel:Dot(-outDir))
+		if tangent.Magnitude < 4 then
+			tangent = outDir:Cross(Vector3.new(0, 1, 0))
+			if tangent.Magnitude < 0.05 then tangent = Vector3.new(1, 0, 0) end
+			tangent = tangent.Unit * math.max(desiredVel.Magnitude, 24)
+		end
+		return tangent + (outDir * 14)
+	end
+
+	return desiredVel
+end
+
+local function moveBombSmooth(part, targetPos, maxSpeed, dodgeVec, gentleCapture, entry, protectSelfAnchor)
 	if not part or not part.Parent or part.Anchored then return end
 
 	if entry and entry.stopHoldTimer and entry.stopHoldTimer > 0 then
@@ -567,6 +608,10 @@ local function moveBombSmooth(part, targetPos, maxSpeed, dodgeVec, gentleCapture
 
 	if dodgeVec and dodgeVec.Magnitude > 0.01 then
 		desiredVel = desiredVel + (dodgeVec.Unit * (gentleCapture and 6 or CONFIG.AvoidPushSpeed))
+	end
+
+	if protectSelfAnchor then
+		desiredVel = applySelfSafetyGuard(part, desiredVel, protectSelfAnchor)
 	end
 
 	pcall(function()
@@ -649,7 +694,7 @@ local function toggleNapBom()
 		for _, b in ipairs(getGrabbedBombsOnly()) do
 			addBomb(b, true)
 		end
-		notify("noxass hub v1", "👍 Bật Nạp bom: cầm/ném bằng nút bên phải là nạp!", 2.5)
+		notify("noxass hub v1", "👍 Bật Nạp bom: có chống dao/bom đâm bản thân!", 2.5)
 	else
 		notify("noxass hub v1", "👍 Tắt Nạp bom.", 2.5)
 	end
@@ -880,7 +925,6 @@ local function addCorner(instance, radius)
 	return c
 end
 
--- Logo co dinh 1 cho, khong keo tha
 local LogoButton = Instance.new("TextButton")
 LogoButton.Name = "NoxassLogoButton"
 LogoButton.Size = UDim2.new(0, CONFIG.LogoSize, 0, CONFIG.LogoSize)
@@ -1066,7 +1110,6 @@ CloseBtn.MouseButton1Click:Connect(function()
 	MainFrame.Visible = false
 end)
 
--- Khi bam/tha o vung nut cam/nem ben phai man hinh thi bat bom/dao vao nap
 trackConnection(UserInputService.TouchTap:Connect(function(positions, processedByGame)
 	if State.NapBomActive and positions and positions[1] then
 		local cam = Workspace.CurrentCamera
@@ -1296,7 +1339,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 				local h = CONFIG.OrbitHeightOffset + (pRatio * 18)
 				local ang = OrbitAngle + baseAng
 				local targetP = rootPos + Vector3.new(math.cos(ang) * r, h, math.sin(ang) * r)
-				moveBombSmooth(part, targetP, CONFIG.PullForce, avoidVec, false, entry)
+				moveBombSmooth(part, targetP, CONFIG.PullForce, avoidVec, false, entry, nil)
 			elseif entry.mode == "primal_sky" then
 				entry.phase += dt
 				local skyCenter = (PrimalSkyApexPos or (rootPos + Vector3.new(0, 48, 0)))
@@ -1352,7 +1395,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 					local curRadius = 1.8 + (spreadFactor * CONFIG.OrbitalCircleRadius)
 					local offset = (OrbitalRightVec * (math.cos(spinAng) * curRadius))
 						+ (OrbitalUpVec * (math.sin(spinAng) * curRadius))
-					moveBombSmooth(part, OrbitalCenterPos + offset, CONFIG.PullForce, avoidVec, false, entry)
+					moveBombSmooth(part, OrbitalCenterPos + offset, CONFIG.PullForce, avoidVec, false, entry, nil)
 				end
 			elseif entry.headOrbit then
 				entry.headAngle = (entry.headAngle + CONFIG.HeadOrbitSpeed * dt) % (math.pi * 2)
@@ -1361,7 +1404,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 					CONFIG.HeadOrbitHeight,
 					math.sin(entry.headAngle) * CONFIG.HeadOrbitRadius
 				)
-				moveBombSmooth(part, p, CONFIG.PullForce, avoidVec, gentleCapture, entry)
+				moveBombSmooth(part, p, CONFIG.PullForce, avoidVec, gentleCapture, entry, rootPos)
 			else
 				local slice = (math.pi * 2) / math.max(total, 1)
 				local ang = OrbitAngle + slice * i
@@ -1370,7 +1413,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 					CONFIG.OrbitHeightOffset,
 					math.sin(ang) * CONFIG.OrbitRadius
 				)
-				moveBombSmooth(part, p, CONFIG.PullForce, avoidVec, gentleCapture, entry)
+				moveBombSmooth(part, p, CONFIG.PullForce, avoidVec, gentleCapture, entry, rootPos)
 			end
 		end
 	end
@@ -1390,4 +1433,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	end
 end))
 
-notify("noxass hub v1", "Sẵn sàng v1! Logo cố định & nạp khi thao tác nút ném/cầm đồ!", 3.5)
+notify("noxass hub v1", "Sẵn sàng v1! Có chống dao/bom đâm bản thân!", 3.5)
