@@ -25,7 +25,7 @@ local CONFIG = {
 	HeadOrbitSpeed = 1.85,
 	PullForce = 320,
 	FirePower = 1000,
-	CatchHandRadius = 6.5,           -- Chi bat dung vat dang grab/sat tay de khong lag
+	CatchHandRadius = 9.5,
 	GrabScanInterval = 0.22,
 	EspRefreshInterval = 0.85,
 	AvoidRadius = 7.2,
@@ -98,7 +98,6 @@ local PrimalBodyVel = nil
 local PrimalTargetRoot = nil
 local PrimalSkyApexPos = nil
 
--- Lop chan client kick cuc bo nhe (khong the chan server/Roblox ban)
 pcall(function()
 	if hookmetamethod and getnamecallmethod then
 		local oldNamecall
@@ -149,7 +148,6 @@ local function isIgnoredWorldPart(part)
 	return false
 end
 
--- Bao gom ca bom/rocket/missile VA dao phay (cleaver / knife / blade / dao)
 local function matchesProjectileKeyword(nameStr)
 	if not nameStr then return false end
 	local s = string.lower(nameStr)
@@ -419,7 +417,7 @@ local function addBomb(part, headOrbit, bypassCap)
 	return entry
 end
 
--- Chi bat dung vat dang grab hoac o rat sat tay de khong gay lag
+-- Bat bom/rocket/dao phay khi dang grab/cam hoac thao tac nut nem/cam ben phai
 local function getGrabbedBombsOnly()
 	local char, root, head = getCharacterParts()
 	local found = {}
@@ -456,11 +454,36 @@ local function getGrabbedBombsOnly()
 			local p = resolveProjectilePart(obj, false)
 			if p and (p.Position - handPos).Magnitude <= CONFIG.CatchHandRadius then
 				push(p)
+			elseif obj:IsA("Model") or obj:IsA("Folder") then
+				for _, child in ipairs(obj:GetChildren()) do
+					local cp = resolveProjectilePart(child, false)
+					if cp and (cp.Position - handPos).Magnitude <= CONFIG.CatchHandRadius then
+						push(cp)
+					end
+				end
 			end
 		end
 	end
 
 	return found
+end
+
+local function captureNearbyBombsOnThrowAction()
+	if not State.NapBomActive then return end
+	local char, root, head = getCharacterParts()
+	local anchor = (root and root.Position) or (head and head.Position)
+	if not char or not anchor then return end
+
+	for _, b in ipairs(getGrabbedBombsOnly()) do
+		addBomb(b, true)
+	end
+
+	for _, obj in ipairs(Workspace:GetChildren()) do
+		local p = resolveProjectilePart(obj, false)
+		if p and (p.Position - anchor).Magnitude <= 14 then
+			addBomb(p, true)
+		end
+	end
 end
 
 local function getCrosshairAimData()
@@ -626,7 +649,7 @@ local function toggleNapBom()
 		for _, b in ipairs(getGrabbedBombsOnly()) do
 			addBomb(b, true)
 		end
-		notify("noxass hub v1", "👍 Bật Nạp bom: chỉ grab bom/dao, không lag!", 2.5)
+		notify("noxass hub v1", "👍 Bật Nạp bom: cầm/ném bằng nút bên phải là nạp!", 2.5)
 	else
 		notify("noxass hub v1", "👍 Tắt Nạp bom.", 2.5)
 	end
@@ -785,7 +808,7 @@ local function toggleUnlockCam()
 	end
 end
 
--- =================== GIAO DIEN (KEO THA & CUON DUOC TREN MOBILE & PC) ===================
+-- =================== GIAO DIEN (LOGO CO DINH, MENU KEO THA & CUON DUOC) ===================
 local function makeDraggable(dragHandle, targetFrame)
 	local dragging = false
 	local dragInput = nil
@@ -857,6 +880,7 @@ local function addCorner(instance, radius)
 	return c
 end
 
+-- Logo co dinh 1 cho, khong keo tha
 local LogoButton = Instance.new("TextButton")
 LogoButton.Name = "NoxassLogoButton"
 LogoButton.Size = UDim2.new(0, CONFIG.LogoSize, 0, CONFIG.LogoSize)
@@ -870,7 +894,6 @@ LogoButton.AutoButtonColor = true
 LogoButton.Parent = ScreenGui
 addCorner(LogoButton, CONFIG.LogoSize / 2)
 addStroke(LogoButton, 2, true)
-makeDraggable(LogoButton, LogoButton)
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainMenuFrame"
@@ -1042,6 +1065,27 @@ CloseBtn.MouseButton1Click:Connect(function()
 	State.MenuOpen = false
 	MainFrame.Visible = false
 end)
+
+-- Khi bam/tha o vung nut cam/nem ben phai man hinh thi bat bom/dao vao nap
+trackConnection(UserInputService.TouchTap:Connect(function(positions, processedByGame)
+	if State.NapBomActive and positions and positions[1] then
+		local cam = Workspace.CurrentCamera
+		local vpX = cam and cam.ViewportSize.X or 1280
+		if positions[1].X >= vpX * 0.65 then
+			task.delay(0.08, captureNearbyBombsOnThrowAction)
+		end
+	end
+end))
+
+trackConnection(UserInputService.InputEnded:Connect(function(input)
+	if State.NapBomActive and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1) then
+		local cam = Workspace.CurrentCamera
+		local vpX = cam and cam.ViewportSize.X or 1280
+		if input.Position.X >= vpX * 0.65 then
+			task.delay(0.08, captureNearbyBombsOnThrowAction)
+		end
+	end
+end))
 
 -- =================== VONG LAP CHINH ===================
 local grabScanAccum = 0
@@ -1346,4 +1390,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	end
 end))
 
-notify("noxass hub v1", "Sẵn sàng v1! Chỉ grab hết lag, hỗ trợ dao phay & bỏ triệu hồi 10 bom!", 3.5)
+notify("noxass hub v1", "Sẵn sàng v1! Logo cố định & nạp khi thao tác nút ném/cầm đồ!", 3.5)
