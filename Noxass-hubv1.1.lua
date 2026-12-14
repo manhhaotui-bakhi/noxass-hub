@@ -20,10 +20,11 @@ local CONFIG = {
 	OrbitRadius = 17.5,
 	OrbitHeightOffset = 10.8,
 	OrbitSpeed = 1.85,
-	HeadOrbitRadius = 12.0,
-	HeadOrbitHeight = 7.2,
+	HeadOrbitRadius = 12.5,
+	HeadOrbitHeight = 7.5,
 	HeadOrbitSpeed = 1.85,
-	SelfSafeRadius = 11.0,           -- Vung an toan quanh ban than de chong dao/bom dam trung
+	SelfSafeRadius = 12.0,           -- Vung an toan quanh ban than de chong dao/bom dam trung
+	OrbitSteerWeight = 0.72,         -- Do be lai ve quy dao sau khi thoat vung an toan
 	PullForce = 320,
 	FirePower = 1000,
 	CatchHandRadius = 9.5,
@@ -366,7 +367,6 @@ local function hookPartObstacleStop(entry, part)
 	local conn = part.Touched:Connect(function(hit)
 		if not hit or not hit:IsA("BasePart") then return end
 		local char = LocalPlayer.Character
-		-- Neu cham vao nguoi minh khi dang quay quanh nguoi -> day ra xa ngay, khong de dam trung
 		if char and hit:IsDescendantOf(char) then
 			if entry.mode == "orbit" then
 				local _, root, head = getCharacterParts()
@@ -374,8 +374,9 @@ local function hookPartObstacleStop(entry, part)
 				if anchor then
 					local away = part.Position - anchor
 					local awayDir = away.Magnitude > 0.05 and away.Unit or Vector3.new(0, 1, 0)
+					entry.selfEjectTimer = 0.22
 					pcall(function()
-						part.AssemblyLinearVelocity = awayDir * 65 + Vector3.new(0, 18, 0)
+						part.AssemblyLinearVelocity = awayDir * 85 + Vector3.new(0, 22, 0)
 						part.AssemblyAngularVelocity = Vector3.zero
 					end)
 				end
@@ -423,6 +424,7 @@ local function addBomb(part, headOrbit, bypassCap)
 		phase = 0,
 		captureGrace = 0.25,
 		stopHoldTimer = 0,
+		selfEjectTimer = 0,
 		touchHooked = false,
 		slotIndex = #Bombs + 1,
 		slotTotal = 1,
@@ -548,30 +550,38 @@ local function isBlockedAhead(part, targetPos)
 	return false
 end
 
--- Chong dao/bom quay quanh nguoi dam trung ban than
-local function applySelfSafetyGuard(part, desiredVel, selfAnchor)
-	if not part or not part.Parent or not selfAnchor then return desiredVel end
+-- Day ra khoi vung nguy hiem quanh nguoi roi be lai muot ve diem quy dao targetPos
+local function applySelfSafetyAndOrbitSteer(part, orbitVel, targetPos, selfAnchor, entry)
+	if not part or not part.Parent or not selfAnchor then return orbitVel end
+
 	local toPart = part.Position - selfAnchor
 	local dist = toPart.Magnitude
 	local outDir = dist > 0.05 and toPart.Unit or Vector3.new(0, 1, 0)
 
-	-- Neu dang o trong vung nguy hiem quanh nguoi hoac van toc huong vao nguoi minh -> day ra xa
-	if dist < CONFIG.SelfSafeRadius then
-		local pushStrength = math.clamp((CONFIG.SelfSafeRadius - dist) * 14, 35, 110)
-		return outDir * pushStrength + Vector3.new(0, 8, 0)
+	if entry and entry.selfEjectTimer and entry.selfEjectTimer > 0 then
+		local ejectVel = outDir * 90 + Vector3.new(0, 20, 0)
+		return ejectVel:Lerp(orbitVel, 0.35)
 	end
 
-	if desiredVel.Magnitude > 0.1 and desiredVel.Unit:Dot(-outDir) > 0.25 then
-		local tangent = desiredVel - (-outDir * desiredVel:Dot(-outDir))
+	if dist < CONFIG.SelfSafeRadius then
+		local pushStrength = math.clamp((CONFIG.SelfSafeRadius - dist) * 15, 40, 105)
+		local pushOutVel = outDir * pushStrength + Vector3.new(0, 12, 0)
+		return pushOutVel:Lerp(orbitVel, 1 - CONFIG.OrbitSteerWeight)
+	end
+
+	-- Da ra khoi vung an toan: neu huong quy dao dam vao nguoi thi be lai theo tiep tuyen + huong ra quy dao
+	if orbitVel.Magnitude > 0.1 and orbitVel.Unit:Dot(-outDir) > 0.2 then
+		local tangent = orbitVel - (-outDir * orbitVel:Dot(-outDir))
 		if tangent.Magnitude < 4 then
 			tangent = outDir:Cross(Vector3.new(0, 1, 0))
 			if tangent.Magnitude < 0.05 then tangent = Vector3.new(1, 0, 0) end
-			tangent = tangent.Unit * math.max(desiredVel.Magnitude, 24)
+			tangent = tangent.Unit * math.max(orbitVel.Magnitude, 24)
 		end
-		return tangent + (outDir * 14)
+		local toOrbit = targetPos and ((targetPos - part.Position).Unit * math.max(orbitVel.Magnitude, 24)) or tangent
+		return tangent:Lerp(toOrbit, CONFIG.OrbitSteerWeight)
 	end
 
-	return desiredVel
+	return orbitVel
 end
 
 local function moveBombSmooth(part, targetPos, maxSpeed, dodgeVec, gentleCapture, entry, protectSelfAnchor)
@@ -611,7 +621,7 @@ local function moveBombSmooth(part, targetPos, maxSpeed, dodgeVec, gentleCapture
 	end
 
 	if protectSelfAnchor then
-		desiredVel = applySelfSafetyGuard(part, desiredVel, protectSelfAnchor)
+		desiredVel = applySelfSafetyAndOrbitSteer(part, desiredVel, targetPos, protectSelfAnchor, entry)
 	end
 
 	pcall(function()
@@ -694,7 +704,7 @@ local function toggleNapBom()
 		for _, b in ipairs(getGrabbedBombsOnly()) do
 			addBomb(b, true)
 		end
-		notify("noxass hub v1", "👍 Bật Nạp bom: có chống dao/bom đâm bản thân!", 2.5)
+		notify("noxass hub v1", "👍 Bật Nạp bom: thoát người & bẻ lái vào quỹ đạo!", 2.5)
 	else
 		notify("noxass hub v1", "👍 Tắt Nạp bom.", 2.5)
 	end
@@ -1264,6 +1274,9 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			if entry.stopHoldTimer and entry.stopHoldTimer > 0 then
 				entry.stopHoldTimer = math.max(0, entry.stopHoldTimer - dt)
 			end
+			if entry.selfEjectTimer and entry.selfEjectTimer > 0 then
+				entry.selfEjectTimer = math.max(0, entry.selfEjectTimer - dt)
+			end
 			local gentleCapture = (entry.captureGrace and entry.captureGrace > 0) and true or false
 
 			local avoidVec = Vector3.zero
@@ -1433,4 +1446,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	end
 end))
 
-notify("noxass hub v1", "Sẵn sàng v1! Có chống dao/bom đâm bản thân!", 3.5)
+notify("noxass hub v1", "Sẵn sàng v1! Thoát người & bẻ lái vào quỹ đạo!", 3.5)
