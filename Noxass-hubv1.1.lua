@@ -11,6 +11,7 @@ if CoreGui:FindFirstChild("NoxassHubGui") then
 end
 
 -- =================== CAU HINH ===================
+-- Toc do quay ~1.9 va ban kinh/do cao gan lai vua tam cho ngau
 local CONFIG = {
 	LogoSize = 46,
 	OrbitRadius = 11.5,
@@ -21,8 +22,8 @@ local CONFIG = {
 	HeadOrbitSpeed = 1.9,
 	PullForce = 400,
 	FirePower = 1000,
-	AutoGrabRadius = 22,
-	AutoGrabInterval = 0.25,
+	AutoGrabRadius = 20,
+	AutoGrabInterval = 0.35,
 	AvoidRadius = 4.5,
 	AvoidPushSpeed = 24,
 	OrbitalMinBombs = 2,
@@ -55,10 +56,12 @@ local State = {
 	OrbitalRunning = false,
 }
 
+-- mode: "orbit" | "fire" | "orbital"
 local Bombs = {}
 local OrbitAngle = 0
 local ActiveConnections = {}
 
+local OrbitalStartPos = nil
 local OrbitalTargetHoverPos = nil
 local OrbitalCenterPos = nil
 local OrbitalRightVec = Vector3.new(1, 0, 0)
@@ -90,40 +93,54 @@ local function getCharacterParts()
 	return char, root, head
 end
 
--- Nhan dien ca bom, tnt va ten lua (rocket/missile) khong bi Anchor va khong thuoc nhan vat
-local function isBombInstance(obj)
-	if not obj or not obj:IsA("BasePart") then return false end
-	if obj.Anchored then return false end
-	local char = LocalPlayer.Character
-	if char and obj:IsDescendantOf(char) then return false end
+local function matchesProjectileKeyword(nameStr)
+	if not nameStr then return false end
+	local s = string.lower(nameStr)
+	return string.find(s, "rocket")
+		or string.find(s, "missile")
+		or string.find(s, "bomb")
+		or string.find(s, "tnt")
+		or string.find(s, "explosive")
+		or string.find(s, "grenade")
+end
 
-	local nameLower = string.lower(obj.Name)
-	if string.find(nameLower, "bomb")
-		or string.find(nameLower, "tnt")
-		or string.find(nameLower, "explosive")
-		or string.find(nameLower, "grenade")
-		or string.find(nameLower, "rocket")
-		or string.find(nameLower, "missile") then
-		return true
+-- Tra ve BasePart chinh neu obj la rocket/missile/bomb (hoac Model chua rocket/missile)
+local function resolveProjectilePart(obj)
+	if not obj then return nil end
+
+	if obj:IsA("BasePart") then
+		if obj.Anchored then return nil end
+		if matchesProjectileKeyword(obj.Name) or obj:GetAttribute("IsBomb") or obj:GetAttribute("Bomb") or obj:GetAttribute("IsRocket") or obj:GetAttribute("IsMissile") then
+			return obj
+		end
+		local parent = obj.Parent
+		if parent and parent ~= Workspace and not Players:GetPlayerFromCharacter(parent) then
+			if matchesProjectileKeyword(parent.Name) then
+				return obj
+			end
+		end
+		return nil
 	end
 
-	if obj:GetAttribute("IsBomb") or obj:GetAttribute("Bomb") or obj:FindFirstChild("Bomb") or obj:FindFirstChild("Fuse") then
-		return true
-	end
-
-	local parent = obj.Parent
-	if parent and parent ~= Workspace and not Players:GetPlayerFromCharacter(parent) then
-		local pName = string.lower(parent.Name)
-		if string.find(pName, "bomb")
-			or string.find(pName, "tnt")
-			or string.find(pName, "explosive")
-			or string.find(pName, "rocket")
-			or string.find(pName, "missile") then
-			return true
+	if obj:IsA("Model") or obj:IsA("Tool") then
+		if Players:GetPlayerFromCharacter(obj) then return nil end
+		local nameMatched = matchesProjectileKeyword(obj.Name)
+		local primary = obj:IsA("Model") and obj.PrimaryPart or nil
+		if primary and primary:IsA("BasePart") and not primary.Anchored then
+			if nameMatched or matchesProjectileKeyword(primary.Name) then
+				return primary
+			end
+		end
+		for _, desc in ipairs(obj:GetDescendants()) do
+			if desc:IsA("BasePart") and not desc.Anchored then
+				if nameMatched or matchesProjectileKeyword(desc.Name) then
+					return desc
+				end
+			end
 		end
 	end
 
-	return false
+	return nil
 end
 
 local function getBombEntry(part)
@@ -180,6 +197,7 @@ local function addBomb(part, headOrbit)
 	return entry
 end
 
+-- Bat rocket/missile khi dang grab hoac gan tay khi grab
 local function getGrabbedBombs()
 	local char, root, head = getCharacterParts()
 	local found = {}
@@ -189,27 +207,24 @@ local function getGrabbedBombs()
 	local grabAnchor = (rightHand and rightHand.Position) or (root and root.Position)
 
 	for _, item in ipairs(char:GetChildren()) do
-		if item:IsA("Tool") then
+		local resolved = resolveProjectilePart(item)
+		if resolved then
+			table.insert(found, resolved)
+		elseif item:IsA("Tool") then
 			for _, desc in ipairs(item:GetDescendants()) do
-				if isBombInstance(desc) then
-					table.insert(found, desc)
+				local p = resolveProjectilePart(desc)
+				if p then
+					table.insert(found, p)
 				end
 			end
-		elseif isBombInstance(item) then
-			table.insert(found, item)
 		end
 	end
 
 	if grabAnchor then
 		for _, obj in ipairs(Workspace:GetChildren()) do
-			if isBombInstance(obj) and (obj.Position - grabAnchor).Magnitude <= 12 then
-				table.insert(found, obj)
-			elseif obj:IsA("Model") or obj:IsA("Folder") then
-				for _, child in ipairs(obj:GetChildren()) do
-					if isBombInstance(child) and (child.Position - grabAnchor).Magnitude <= 12 then
-						table.insert(found, child)
-					end
-				end
+			local p = resolveProjectilePart(obj)
+			if p and (p.Position - grabAnchor).Magnitude <= 11 then
+				table.insert(found, p)
 			end
 		end
 	end
@@ -217,19 +232,20 @@ local function getGrabbedBombs()
 	return found
 end
 
+-- Quet rocket/missile nhe quanh nguoi de khong bi lag
 local function scanNearbyBombsLight(originPos, radius)
 	local found = {}
 	local function checkContainer(container)
 		if not container then return end
 		for _, obj in ipairs(container:GetChildren()) do
-			if isBombInstance(obj) then
-				if (obj.Position - originPos).Magnitude <= radius then
-					table.insert(found, obj)
-				end
+			local p = resolveProjectilePart(obj)
+			if p and (p.Position - originPos).Magnitude <= radius then
+				table.insert(found, p)
 			elseif obj:IsA("Model") or obj:IsA("Folder") then
 				for _, child in ipairs(obj:GetChildren()) do
-					if isBombInstance(child) and (child.Position - originPos).Magnitude <= radius then
-						table.insert(found, child)
+					local cp = resolveProjectilePart(child)
+					if cp and (cp.Position - originPos).Magnitude <= radius then
+						table.insert(found, cp)
 					end
 				end
 			end
@@ -240,6 +256,8 @@ local function scanNearbyBombsLight(originPos, radius)
 	checkContainer(Workspace:FindFirstChild("Active"))
 	checkContainer(Workspace:FindFirstChild("Parts"))
 	checkContainer(Workspace:FindFirstChild("Items"))
+	checkContainer(Workspace:FindFirstChild("Rockets"))
+	checkContainer(Workspace:FindFirstChild("Missiles"))
 	return found
 end
 
@@ -346,7 +364,7 @@ end
 -- =================== CAC CHUC NANG ===================
 local function actionKhaiHoa()
 	if #Bombs == 0 then
-		notify("noxass hub v1.1", "Chua co bom/ten lua nao de khai hoa!", 2.5)
+		notify("noxass hub v1.1", "Chua co rocket/missile nao de khai hoa!", 2.5)
 		return
 	end
 	local _, aimDir = getCrosshairAimData()
@@ -369,7 +387,7 @@ local function toggleNapBom()
 		for _, b in ipairs(getGrabbedBombs()) do
 			addBomb(b, true)
 		end
-		notify("noxass hub v1.1", "👍 Bat Nap bom: grab bom/ten lua la bay len dau!", 2.5)
+		notify("noxass hub v1.1", "👍 Bat Nap bom: grab rocket/missile la bay len dau!", 2.5)
 	else
 		notify("noxass hub v1.1", "👍 Tat Nap bom.", 2.5)
 	end
@@ -378,7 +396,7 @@ end
 local function toggleTuDongNap()
 	State.TuDongNapActive = not State.TuDongNapActive
 	if State.TuDongNapActive then
-		notify("noxass hub v1.1", "🧲 Bat Tu dong nap!", 2.5)
+		notify("noxass hub v1.1", "🧲 Bat Tu dong nap rocket/missile (nhe, khong lag)!", 2.5)
 	else
 		notify("noxass hub v1.1", "🧲 Tat Tu dong nap.", 2.5)
 	end
@@ -416,6 +434,7 @@ local function actionPhaoQuyDao()
 	local rightVec = flatForward:Cross(Vector3.new(0, 1, 0)).Unit
 	local upVec = rightVec:Cross(flatForward).Unit
 
+	OrbitalStartPos = root.Position
 	OrbitalTargetHoverPos = root.Position + Vector3.new(0, CONFIG.OrbitalClimbHeight, 0)
 	OrbitalCenterPos = OrbitalTargetHoverPos + (flatForward * 10)
 	OrbitalRightVec = rightVec
@@ -806,4 +825,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	end
 end))
 
-notify("noxass hub v1.1", "Da ho tro nap ca bom & ten lua (rocket/missile)!", 3)
+notify("noxass hub v1.1", "Da cap nhat nhan diện Rocket/Missile chuan xac!", 3)
