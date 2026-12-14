@@ -3,11 +3,15 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 local CoreGui = game:GetService("CoreGui")
 local StarterGui = game:GetService("StarterGui")
+local UserInputService = game:GetService("UserInputService")
 
 local LocalPlayer = Players.LocalPlayer
 
 if CoreGui:FindFirstChild("NoxassHubGui") then
 	CoreGui.NoxassHubGui:Destroy()
+end
+if CoreGui:FindFirstChild("NoxassBombEspFolder") then
+	CoreGui.NoxassBombEspFolder:Destroy()
 end
 
 -- =================== CAU HINH ===================
@@ -15,20 +19,21 @@ local CONFIG = {
 	LogoSize = 46,
 	OrbitRadius = 13.8,
 	OrbitHeightOffset = 9.2,
-	OrbitSpeed = 1.9,
+	OrbitSpeed = 1.8,
 	HeadOrbitRadius = 8.8,
 	HeadOrbitHeight = 5.8,
-	HeadOrbitSpeed = 1.9,
-	PullForce = 400,
+	HeadOrbitSpeed = 1.8,
+	PullForce = 240,                 -- Giam luc keo de khong lam bom bi hat vang
 	FirePower = 1000,
 	SummonCount = 10,
+	SummonRadius = 140,
 	AimBotLeadTime = 0.42,
 	AimBotSpeed = 1050,
-	GrabScanInterval = 0.14,
-	EspRefreshInterval = 0.65,
+	GrabScanInterval = 0.16,
+	EspRefreshInterval = 0.7,
 	AvoidRadius = 6.2,
-	AvoidPushSpeed = 26,
-	-- Phao quy dao (3s chon vi tri + xoay vong 3s)
+	AvoidPushSpeed = 16,
+	-- Phao quy dao
 	OrbitalMinBombs = 2,
 	OrbitalClimbHeight = 24,
 	OrbitalClimbDuration = 0.7,
@@ -36,7 +41,7 @@ local CONFIG = {
 	OrbitalTotalDuration = 3.7,
 	OrbitalCircleRadius = 8.5,
 	OrbitalSpinSpeed = 8.5,
-	-- Bom nguyen thuy 🤓 (can >= 3 qua: bay len tu tu -> gom lai -> tach xoay quanh minh 3s -> moi qua aim 1 nguoi lao toi)
+	-- Bom nguyen thuy
 	PrimalMinBombs = 3,
 	PrimalClimbHeight = 26.0,
 	PrimalClimbDuration = 1.1,
@@ -123,7 +128,7 @@ local function isIgnoredWorldPart(part)
 			return true
 		end
 	end
-	if part.Size.Magnitude > 45 then return true end
+	if part.Size.Magnitude > 50 then return true end
 	return false
 end
 
@@ -140,6 +145,8 @@ local function matchesProjectileKeyword(nameStr)
 		or string.find(s, "ammo")
 		or string.find(s, "orb")
 		or string.find(s, "ball")
+		or string.find(s, "toy")
+		or string.find(s, "item")
 end
 
 local function resolveProjectilePart(obj, allowLooseUnanchored)
@@ -206,30 +213,37 @@ local function scanAllProjectilesForEsp()
 		end
 	end
 
-	local function checkContainer(container)
+	local function checkContainer(container, deep)
 		if not container then return end
 		for _, obj in ipairs(container:GetChildren()) do
-			local p = resolveProjectilePart(obj, false)
+			local p = resolveProjectilePart(obj, true)
 			if p then
 				pushPart(p)
 			elseif obj:IsA("Model") or obj:IsA("Folder") then
 				for _, child in ipairs(obj:GetChildren()) do
-					local cp = resolveProjectilePart(child, false)
+					local cp = resolveProjectilePart(child, true)
 					if cp then
 						pushPart(cp)
+					elseif deep and (child:IsA("Model") or child:IsA("Folder")) then
+						for _, sub in ipairs(child:GetChildren()) do
+							local sp = resolveProjectilePart(sub, true)
+							if sp then
+								pushPart(sp)
+							end
+						end
 					end
 				end
 			end
 		end
 	end
 
-	checkContainer(Workspace:FindFirstChild("Bombs"))
-	checkContainer(Workspace:FindFirstChild("Rockets"))
-	checkContainer(Workspace:FindFirstChild("Missiles"))
-	checkContainer(Workspace:FindFirstChild("Active"))
-	checkContainer(Workspace:FindFirstChild("Parts"))
-	checkContainer(Workspace:FindFirstChild("Items"))
-	checkContainer(Workspace)
+	checkContainer(Workspace:FindFirstChild("Bombs"), true)
+	checkContainer(Workspace:FindFirstChild("Rockets"), true)
+	checkContainer(Workspace:FindFirstChild("Missiles"), true)
+	checkContainer(Workspace:FindFirstChild("Active"), true)
+	checkContainer(Workspace:FindFirstChild("Parts"), false)
+	checkContainer(Workspace:FindFirstChild("Items"), true)
+	checkContainer(Workspace, false)
 	return found
 end
 
@@ -246,7 +260,7 @@ local function refreshEspPinkBorders()
 				hl.Name = "NoxassPinkEsp_" .. tostring(idx)
 				hl.Adornee = adorneeTarget
 				hl.FillColor = CONFIG.Theme.PinkEsp
-				hl.FillTransparency = 0.65
+				hl.FillTransparency = 0.68
 				hl.OutlineColor = CONFIG.Theme.PinkEsp
 				hl.OutlineTransparency = 0
 				hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
@@ -277,23 +291,6 @@ local function getBombEntry(part)
 	return nil
 end
 
-local function triggerDodgeFromNewBomb(newPart, newEntry)
-	if not newPart or not newPart.Parent then return end
-	local newPos = newPart.Position
-	for idx, entry in ipairs(Bombs) do
-		if entry ~= newEntry and entry.part and entry.part.Parent and not entry.part.Anchored then
-			entry.headAngle = (entry.headAngle + 0.5) % (math.pi * 2)
-			local delta = entry.part.Position - newPos
-			local dist = delta.Magnitude
-			if dist < CONFIG.AvoidRadius * 1.6 then
-				local pushDir = dist > 0.05 and delta.Unit or Vector3.new(math.cos(idx), 0.25, math.sin(idx)).Unit
-				entry.dodgeTimer = 0.5
-				entry.dodgeDir = pushDir
-			end
-		end
-	end
-end
-
 local function addBomb(part, headOrbit, bypassCap)
 	if not part or not part.Parent or isIgnoredWorldPart(part) then return nil end
 	local existing = getBombEntry(part)
@@ -315,7 +312,7 @@ local function addBomb(part, headOrbit, bypassCap)
 		launchDir = nil,
 		aimTargetPart = nil,
 		phase = 0,
-		captureGrace = 0.22, -- Cho phep giu tay grab gon truoc khi keo vao quy dao (tranh bi hat vang)
+		captureGrace = 0.35, -- Giu tay grab em, tranh bi hat văng
 		dodgeTimer = 0,
 		dodgeDir = Vector3.zero,
 		slotIndex = #Bombs + 1,
@@ -323,11 +320,10 @@ local function addBomb(part, headOrbit, bypassCap)
 		firedSpecial = false,
 	}
 	table.insert(Bombs, entry)
-	triggerDodgeFromNewBomb(part, entry)
 	return entry
 end
 
--- Lay bom/rocket khi grab (tranh bi hat văng khi vua chạm grab)
+-- Chi lay bom/rocket khi dang grab hoac o sat tay (khong hut xa, khong hat văng)
 local function getGrabbedBombs()
 	local char, root, head = getCharacterParts()
 	local found = {}
@@ -359,10 +355,10 @@ local function getGrabbedBombs()
 	end
 
 	for _, obj in ipairs(Workspace:GetChildren()) do
-		local p = resolveProjectilePart(obj, false)
+		local p = resolveProjectilePart(obj, true)
 		if p then
 			for _, hp in ipairs(handPoints) do
-				if (p.Position - hp).Magnitude <= 8.5 then
+				if (p.Position - hp).Magnitude <= 7.5 then
 					table.insert(found, p)
 					break
 				end
@@ -375,34 +371,44 @@ end
 
 local function scanSummonCandidates(limit)
 	local found = {}
-	local maxCheck = math.max((limit or 10) * 4, 40)
+	local char, root, head = getCharacterParts()
+	local anchor = (root and root.Position) or (head and head.Position) or Vector3.zero
+	local maxCheck = math.max((limit or 10) * 6, 60)
 
-	local function collectFromContainer(container)
+	local function collectFromContainer(container, deep)
 		if not container or #found >= maxCheck then return end
 		for _, obj in ipairs(container:GetChildren()) do
 			if #found >= maxCheck then break end
-			local p = resolveProjectilePart(obj, false)
-			if p then
+			local p = resolveProjectilePart(obj, true)
+			if p and (p.Position - anchor).Magnitude <= CONFIG.SummonRadius then
 				table.insert(found, p)
 			elseif obj:IsA("Model") or obj:IsA("Folder") then
 				for _, child in ipairs(obj:GetChildren()) do
 					if #found >= maxCheck then break end
-					local cp = resolveProjectilePart(child, false)
-					if cp then
+					local cp = resolveProjectilePart(child, true)
+					if cp and (cp.Position - anchor).Magnitude <= CONFIG.SummonRadius then
 						table.insert(found, cp)
+					elseif deep and (child:IsA("Model") or child:IsA("Folder")) then
+						for _, sub in ipairs(child:GetChildren()) do
+							if #found >= maxCheck then break end
+							local sp = resolveProjectilePart(sub, true)
+							if sp and (sp.Position - anchor).Magnitude <= CONFIG.SummonRadius then
+								table.insert(found, sp)
+							end
+						end
 					end
 				end
 			end
 		end
 	end
 
-	collectFromContainer(Workspace:FindFirstChild("Bombs"))
-	collectFromContainer(Workspace:FindFirstChild("Rockets"))
-	collectFromContainer(Workspace:FindFirstChild("Missiles"))
-	collectFromContainer(Workspace:FindFirstChild("Active"))
-	collectFromContainer(Workspace:FindFirstChild("Parts"))
-	collectFromContainer(Workspace:FindFirstChild("Items"))
-	collectFromContainer(Workspace)
+	collectFromContainer(Workspace:FindFirstChild("Bombs"), true)
+	collectFromContainer(Workspace:FindFirstChild("Rockets"), true)
+	collectFromContainer(Workspace:FindFirstChild("Missiles"), true)
+	collectFromContainer(Workspace:FindFirstChild("Active"), true)
+	collectFromContainer(Workspace:FindFirstChild("Items"), true)
+	collectFromContainer(Workspace:FindFirstChild("Parts"), false)
+	collectFromContainer(Workspace, false)
 	return found
 end
 
@@ -455,29 +461,26 @@ local function getCrosshairAimData()
 	return farPoint, aimDir
 end
 
--- Di chuyen em, tranh hat vang khi moi grab
+-- Keo nhe, khong hat vang; khi da gan diem dich thi giu em de tranh rung/bay xa
 local function moveBombSmooth(part, targetPos, maxSpeed, dodgeVec, gentleCapture)
 	if not part or not part.Parent or part.Anchored then return end
 	local toTarget = targetPos - part.Position
 	local dist = toTarget.Magnitude
 
 	local desiredVel = Vector3.zero
-	if dist > 0.12 then
-		local capSpeed = gentleCapture and math.min(maxSpeed, 65) or maxSpeed
-		local dampSpeed = math.clamp(dist * (gentleCapture and 4.5 or 9), 8, capSpeed)
-		if dist < 0.55 then
-			dampSpeed = dist * 7.5
-		end
+	if dist > 0.35 then
+		local capSpeed = gentleCapture and math.min(maxSpeed, 38) or math.min(maxSpeed, 95)
+		local dampSpeed = math.clamp(dist * (gentleCapture and 3.0 or 5.5), 4, capSpeed)
 		desiredVel = toTarget.Unit * dampSpeed
 	end
 
 	if dodgeVec and dodgeVec.Magnitude > 0.01 then
-		desiredVel = desiredVel + (dodgeVec.Unit * (gentleCapture and 6 or CONFIG.AvoidPushSpeed))
+		desiredVel = desiredVel + (dodgeVec.Unit * (gentleCapture and 4 or CONFIG.AvoidPushSpeed))
 	end
 
 	pcall(function()
 		local curVel = part.AssemblyLinearVelocity
-		local alpha = gentleCapture and 0.25 or 0.5
+		local alpha = gentleCapture and 0.18 or 0.32
 		part.AssemblyLinearVelocity = curVel:Lerp(desiredVel, alpha)
 		part.AssemblyAngularVelocity = part.AssemblyAngularVelocity:Lerp(Vector3.zero, alpha)
 	end)
@@ -532,7 +535,7 @@ end
 -- =================== CAC CHUC NANG ===================
 local function actionKhaiHoa()
 	if #Bombs == 0 then
-		notify("noxass hub v1", "Chua co bom nao de khai hoa!", 2.5)
+		notify("noxass hub v1", "Chưa có quả nào để khai hỏa!", 2.5)
 		return
 	end
 	local _, aimDir = getCrosshairAimData()
@@ -546,7 +549,7 @@ local function actionKhaiHoa()
 			firedCount += 1
 		end
 	end
-	notify("noxass hub v1", "🔥 Khai hoa " .. tostring(firedCount) .. " qua (luc 1000)!", 2.5)
+	notify("noxass hub v1", "🔥 Khai hỏa " .. tostring(firedCount) .. " quả!", 2.5)
 end
 
 local function toggleNapBom()
@@ -555,7 +558,7 @@ local function toggleNapBom()
 		for _, b in ipairs(getGrabbedBombs()) do
 			addBomb(b, true)
 		end
-		notify("noxass hub v1", "👍 Bật Nạp bom: grab bom mượt, không bị hất!", 2.5)
+		notify("noxass hub v1", "👍 Bật Nạp bom: grab nhẹ & nạp êm!", 2.5)
 	else
 		notify("noxass hub v1", "👍 Tắt Nạp bom.", 2.5)
 	end
@@ -599,7 +602,7 @@ local function actionAimBot()
 	end
 
 	if not chosenIndex then
-		notify("noxass hub v1", "🎯 Không có quả bom nào để bắn!", 2.5)
+		notify("noxass hub v1", "🎯 Không có quả nào để bắn!", 2.5)
 		return
 	end
 
@@ -688,7 +691,7 @@ local function actionPhaoQuyDao()
 	end
 
 	if #validEntries < CONFIG.OrbitalMinBombs then
-		notify("noxass hub v1", "☠️ Can it nhat " .. tostring(CONFIG.OrbitalMinBombs) .. " qua!", 2.5)
+		notify("noxass hub v1", "☠️ Cần ít nhất " .. tostring(CONFIG.OrbitalMinBombs) .. " quả!", 2.5)
 		return
 	end
 
@@ -711,7 +714,7 @@ local function actionPhaoQuyDao()
 		entry.firedSpecial = false
 	end
 
-	notify("noxass hub v1", "☠️ Bay len & xoay 3s — di tam chon vi tri!", 3)
+	notify("noxass hub v1", "☠️ Bay lên & xoay 3s — di tâm chọn vị trí!", 3)
 end
 
 local function actionBomNguyenThuy()
@@ -764,13 +767,62 @@ local function toggleUnlockCam()
 	State.UnlockCamActive = not State.UnlockCamActive
 	applyCameraState()
 	if State.UnlockCamActive then
-		notify("noxass hub v1", "📷 Da bat Unlock cam.", 2.5)
+		notify("noxass hub v1", "📷 Đã bật Unlock cam.", 2.5)
 	else
-		notify("noxass hub v1", "📷 Da tat Unlock cam.", 2.5)
+		notify("noxass hub v1", "📷 Đã tắt Unlock cam.", 2.5)
 	end
 end
 
--- =================== GIAO DIEN (VIEN XAM & XAM NHAT, MENU NGAN CO CUON) ===================
+-- =================== GIAO DIEN (KEO THA DUOC TREN MOBILE & PC) ===================
+local function makeDraggable(dragHandle, targetFrame)
+	local dragging = false
+	local dragInput = nil
+	local dragStart = Vector2.zero
+	local startPos = targetFrame.Position
+
+	dragHandle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragInput = input
+			dragStart = input.Position
+			startPos = targetFrame.Position
+		end
+	end)
+
+	dragHandle.InputChanged:Connect(function(input)
+		if input == dragInput and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			if dragging then
+				local delta = input.Position - dragStart
+				targetFrame.Position = UDim2.new(
+					startPos.X.Scale,
+					startPos.X.Offset + delta.X,
+					startPos.Y.Scale,
+					startPos.Y.Offset + delta.Y
+				)
+			end
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if input == dragInput and dragging then
+			local delta = input.Position - dragStart
+			targetFrame.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if input == dragInput then
+			dragging = false
+			dragInput = nil
+		end
+	end)
+end
+
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "NoxassHubGui"
 ScreenGui.ResetOnSpawn = false
@@ -796,7 +848,7 @@ end
 local LogoButton = Instance.new("TextButton")
 LogoButton.Name = "NoxassLogoButton"
 LogoButton.Size = UDim2.new(0, CONFIG.LogoSize, 0, CONFIG.LogoSize)
-LogoButton.Position = UDim2.new(0, 20, 0.24, 0)
+LogoButton.Position = UDim2.new(0, 16, 0.35, 0)
 LogoButton.BackgroundColor3 = CONFIG.Theme.BgCard
 LogoButton.Text = "💣"
 LogoButton.TextSize = 22
@@ -806,11 +858,12 @@ LogoButton.AutoButtonColor = true
 LogoButton.Parent = ScreenGui
 addCorner(LogoButton, CONFIG.LogoSize / 2)
 addStroke(LogoButton, 2, true)
+makeDraggable(LogoButton, LogoButton)
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainMenuFrame"
-MainFrame.Size = UDim2.new(0, 246, 0, 220)
-MainFrame.Position = UDim2.new(0, 76, 0.065, 0)
+MainFrame.Size = UDim2.new(0, 240, 0, 210)
+MainFrame.Position = UDim2.new(0, 72, 0.14, 0)
 MainFrame.BackgroundColor3 = CONFIG.Theme.BgDark
 MainFrame.Visible = false
 MainFrame.Active = true
@@ -825,6 +878,7 @@ HeaderFrame.BorderSizePixel = 0
 HeaderFrame.Parent = MainFrame
 addCorner(HeaderFrame, 14)
 addStroke(HeaderFrame, 1.2, true)
+makeDraggable(HeaderFrame, MainFrame)
 
 local TitleLabel = Instance.new("TextLabel")
 TitleLabel.Size = UDim2.new(1, -44, 0, 19)
@@ -1001,7 +1055,6 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end)
 	end
 
-	-- Cap nhat ESP vien hong dinh ky khi bat
 	if State.EspBombActive then
 		espScanAccum += dt
 		if espScanAccum >= CONFIG.EspRefreshInterval then
@@ -1010,7 +1063,6 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	-- Nap bom khi grab (giu grabSearch nhip em de khong hat vang)
 	grabScanAccum += dt
 	if State.NapBomActive and grabScanAccum >= CONFIG.GrabScanInterval then
 		grabScanAccum = 0
@@ -1057,7 +1109,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			end
 			clearHoverMover()
 			State.OrbitalRunning = false
-			notify("noxass hub v1", "☠️ Da ban theo vi tri & roi xuong!", 2)
+			notify("noxass hub v1", "☠️ Đã bắn theo vị trí & rơi xuống!", 2)
 		end
 	end
 
@@ -1116,10 +1168,6 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			local gentleCapture = (entry.captureGrace and entry.captureGrace > 0) and true or false
 
 			local avoidVec = Vector3.zero
-			if entry.dodgeTimer and entry.dodgeTimer > 0 then
-				entry.dodgeTimer = math.max(0, entry.dodgeTimer - dt)
-				avoidVec = avoidVec + (entry.dodgeDir * 0.9)
-			end
 			for j = 1, total do
 				if i ~= j then
 					local other = Bombs[j]
@@ -1129,7 +1177,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 						if d < CONFIG.AvoidRadius then
 							local push = d > 0.05 and diff.Unit or Vector3.new(math.cos(i - j), 0.15, math.sin(i - j)).Unit
 							local weight = (CONFIG.AvoidRadius - d) / CONFIG.AvoidRadius
-							avoidVec = avoidVec + (push * (weight * 1.3))
+							avoidVec = avoidVec + (push * (weight * 1.1))
 						end
 					end
 				end
@@ -1256,4 +1304,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	end
 end))
 
-notify("noxass hub v1", "Sẵn sàng v1! Có ESP bom viền hồng & Nạp bom grab mượt!", 3.5)
+notify("noxass hub v1", "Sẵn sàng v1! Kéo thả được menu, grab êm không hất & có ESP viền hồng!", 3.5)
