@@ -11,22 +11,21 @@ if CoreGui:FindFirstChild("NoxassHubGui") then
 end
 
 -- =================== CAU HINH ===================
--- Rong 1.2 lan va cao them 1 it so voi muc truoc (OrbitRadius = 47.5, OrbitHeightOffset = 28.08)
 local CONFIG = {
 	LogoSize = 46,
-	OrbitRadius = 47.5 * 1.2,          -- Rong 1.2 lan (57.0)
-	OrbitHeightOffset = 28.08 + 2.2,   -- Cao them 1 it (30.28)
+	OrbitRadius = 11.5 * 1.2,        -- Rong them 1.2 lan (13.8)
+	OrbitHeightOffset = 7.5 * 1.1,   -- Cao them 1.1 lan (8.25)
 	OrbitSpeed = 1.9,
-	HeadOrbitRadius = 23.0 * 1.2,      -- Rong 1.2 lan (27.6)
-	HeadOrbitHeight = 14.82 + 1.5,     -- Cao them 1 it (16.32)
+	HeadOrbitRadius = 7.2 * 1.2,     -- Rong them 1.2 lan (8.64)
+	HeadOrbitHeight = 4.6 * 1.1,     -- Cao them 1.1 lan (5.06)
 	HeadOrbitSpeed = 1.9,
 	PullForce = 400,
 	FirePower = 1000,
 	SummonCount = 10,
 	AimBotLeadTime = 0.42,
 	AimBotSpeed = 1050,
-	NearBombRadius = 16,
-	NearBombInterval = 0.6,            -- Quet thưa hon de giam lag
+	NearBombRadius = 24,
+	NearBombInterval = 0.5,          -- Quet nhe hon de giam lag
 	AvoidRadius = 4.5,
 	AvoidPushSpeed = 24,
 	-- Phao quy dao (3s chon vi tri + xoay vong 3s)
@@ -71,7 +70,6 @@ local State = {
 	PrimalRunning = false,
 }
 
--- mode: "orbit" | "fire" | "orbital" | "primal_spin" | "primal_aim" | "aimbot"
 local Bombs = {}
 local OrbitAngle = 0
 local ActiveConnections = {}
@@ -91,7 +89,7 @@ local PrimalBodyVel = nil
 local function notify(title, text, duration)
 	pcall(function()
 		StarterGui:SetCore("SendNotification", {
-			Title = title or "noxass hub",
+			Title = title or "noxass hub v1",
 			Text = text or "",
 			Duration = duration or 3
 		})
@@ -174,10 +172,10 @@ local function resolveProjectilePart(obj, allowLooseUnanchored)
 				return primary
 			end
 		end
-		for _, desc in ipairs(obj:GetChildren()) do
-			if desc:IsA("BasePart") and not isIgnoredWorldPart(desc) then
-				if nameMatched or matchesProjectileKeyword(desc.Name) or allowLooseUnanchored then
-					return desc
+		for _, child in ipairs(obj:GetChildren()) do
+			if child:IsA("BasePart") and not isIgnoredWorldPart(child) then
+				if nameMatched or matchesProjectileKeyword(child.Name) or allowLooseUnanchored then
+					return child
 				end
 			end
 		end
@@ -289,18 +287,21 @@ local function getGrabbedBombs()
 	return found
 end
 
--- Quet nhe chi cac cap con truc tiep de giam lag
-local function scanNearBombsLight(originPos, radius)
+-- Quet nhe 1 lop con quanh nguoi de tranh lag
+local function scanNearBombsLight(originPos, radius, maxResults)
 	local found = {}
+	local cap = maxResults or 30
 	local function checkContainer(container)
-		if not container then return end
+		if not container or #found >= cap then return end
 		for _, obj in ipairs(container:GetChildren()) do
+			if #found >= cap then break end
 			local p = resolveProjectilePart(obj, false)
 			if p and (p.Position - originPos).Magnitude <= radius then
 				table.insert(found, p)
-			elseif obj:IsA("Model") or obj:IsA("Folder") then
+			elseif (obj:IsA("Model") or obj:IsA("Folder")) and matchesProjectileKeyword(obj.Name) then
 				for _, child in ipairs(obj:GetChildren()) do
-					local cp = resolveProjectilePart(child, false)
+					if #found >= cap then break end
+					local cp = resolveProjectilePart(child, true)
 					if cp and (cp.Position - originPos).Magnitude <= radius then
 						table.insert(found, cp)
 					end
@@ -317,54 +318,6 @@ local function scanNearBombsLight(originPos, radius)
 	checkContainer(Workspace:FindFirstChild("Missiles"))
 	checkContainer(Workspace:FindFirstChild("Bombs"))
 	return found
-end
-
--- Kich hoat tool / remote / prompt / nut trieu hoi bom neu co san
-local function triggerGameBombSpawnEvents()
-	local char = LocalPlayer.Character
-	local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
-
-	local function tryActivateTool(container)
-		if not container then return end
-		for _, item in ipairs(container:GetChildren()) do
-			if item:IsA("Tool") then
-				local n = string.lower(item.Name)
-				if string.find(n, "bomb") or string.find(n, "rocket") or string.find(n, "missile") or string.find(n, "spawn") or string.find(n, "summon") or string.find(n, "toy") then
-					pcall(function()
-						if item.Parent ~= char and char then
-							item.Parent = char
-						end
-						item:Activate()
-					end)
-				end
-			end
-		end
-	end
-
-	tryActivateTool(backpack)
-	tryActivateTool(char)
-
-	pcall(function()
-		local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
-		if playerGui then
-			for _, obj in ipairs(playerGui:GetDescendants()) do
-				if obj:IsA("TextButton") or obj:IsA("ImageButton") then
-					local nameCheck = string.lower(obj.Name)
-					local textCheck = obj:IsA("TextButton") and string.lower(obj.Text) or ""
-					if string.find(nameCheck, "bomb") or string.find(nameCheck, "rocket") or string.find(nameCheck, "summon") or string.find(nameCheck, "spawn")
-						or string.find(textCheck, "bomb") or string.find(textCheck, "rocket") or string.find(textCheck, "summon") or string.find(textCheck, "spawn") then
-						for _, sig in ipairs({ "MouseButton1Click", "Activated" }) do
-							if obj[sig] then
-								for _, conn in ipairs(getconnections(obj[sig])) do
-									pcall(function() conn:Fire() end)
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-	end)
 end
 
 local function getOtherPlayerRoots()
@@ -516,7 +469,7 @@ local function toggleNapBom()
 			addBomb(b, true)
 		end
 		if anchor then
-			for _, b in ipairs(scanNearBombsLight(anchor, CONFIG.NearBombRadius)) do
+			for _, b in ipairs(scanNearBombsLight(anchor, CONFIG.NearBombRadius, 20)) do
 				addBomb(b, false)
 			end
 		end
@@ -529,35 +482,44 @@ end
 local function toggleTuDongNap()
 	State.TuDongNapActive = not State.TuDongNapActive
 	if State.TuDongNapActive then
-		notify("noxass hub v1", "🧲 Bat Tu dong nap (che do nhe, it lag)!", 2.5)
+		notify("noxass hub v1", "🧲 Bat Tu dong nap (nhe, it lag)!", 2.5)
 	else
 		notify("noxass hub v1", "🧲 Tat Tu dong nap.", 2.5)
 	end
 end
 
--- Trieu hoi 10 qua bom & nap vao luon
+-- Trieu hoi & nap toi da 10 qua bom
 local function actionTrieuHoi10Bom()
-	triggerGameBombSpawnEvents()
+	local char, root, head = getCharacterParts()
+	local anchor = (root and root.Position) or (head and head.Position) or Vector3.zero
 
-	task.delay(0.2, function()
-		local char, root, head = getCharacterParts()
-		local anchor = (root and root.Position) or (head and head.Position) or Vector3.zero
-		local candidates = scanNearBombsLight(anchor, 120)
-		local addedCount = 0
-
-		for _, part in ipairs(candidates) do
-			if addedCount >= CONFIG.SummonCount then break end
-			if not getBombEntry(part) then
-				local e = addBomb(part, false)
-				if e then
-					addedCount += 1
-				end
+	-- Thu kich hoat ClickDetector / ProximityPrompt gan nguoi neu co dispenser bom/rocket
+	for _, obj in ipairs(Workspace:GetChildren()) do
+		if matchesProjectileKeyword(obj.Name) then
+			local cd = obj:FindFirstChildOfClass("ClickDetector")
+			if cd then
+				pcall(function() fireclickdetector(cd) end)
+			end
+			local pp = obj:FindFirstChildOfClass("ProximityPrompt")
+			if pp then
+				pcall(function() fireproximityprompt(pp) end)
 			end
 		end
+	end
 
-		local totalReady = math.min(#Bombs, CONFIG.SummonCount)
-		notify("noxass hub v1", "💣 Đã triệu hồi & nạp " .. tostring(addedCount) .. " quả mới (" .. tostring(totalReady) .. "/10)!", 3)
-	end)
+	local candidates = scanNearBombsLight(anchor, 120, 40)
+	local addedCount = 0
+	for _, part in ipairs(candidates) do
+		if addedCount >= CONFIG.SummonCount then break end
+		if not getBombEntry(part) then
+			local e = addBomb(part, false)
+			if e then
+				addedCount += 1
+			end
+		end
+	end
+
+	notify("noxass hub v1", "💣 Đã nạp thêm " .. tostring(addedCount) .. " quả (tổng: " .. tostring(#Bombs) .. ", mục tiêu 10)!", 3)
 end
 
 local function actionAimBot()
@@ -572,7 +534,7 @@ local function actionAimBot()
 	if not chosenIndex then
 		local char, root, head = getCharacterParts()
 		local anchor = (root and root.Position) or (head and head.Position) or Vector3.zero
-		local near = scanNearBombsLight(anchor, 40)
+		local near = scanNearBombsLight(anchor, 40, 5)
 		if near[1] then
 			local added = addBomb(near[1], false, true)
 			if added then
@@ -985,7 +947,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	end
 
 	grabScanAccum += dt
-	if State.NapBomActive and grabScanAccum >= 0.1 then
+	if State.NapBomActive and grabScanAccum >= 0.08 then
 		grabScanAccum = 0
 		for _, b in ipairs(getGrabbedBombs()) do
 			if not getBombEntry(b) then
@@ -997,7 +959,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	nearScanAccum += dt
 	if (State.NapBomActive or State.TuDongNapActive) and nearScanAccum >= CONFIG.NearBombInterval then
 		nearScanAccum = 0
-		for _, b in ipairs(scanNearBombsLight(rootPos, CONFIG.NearBombRadius)) do
+		for _, b in ipairs(scanNearBombsLight(rootPos, CONFIG.NearBombRadius, 20)) do
 			if not getBombEntry(b) then
 				addBomb(b, false)
 			end
@@ -1234,4 +1196,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	end
 end))
 
-notify("noxass hub v1", "Sẵn sàng v1! Vòng tròn rộng 1.2x, cao hơn chút & ít lag hơn!", 3.5)
+notify("noxass hub v1", "Sẵn sàng v1! Cao x1.1, rộng x1.2 & tự động nạp nhẹ hơn!", 3.5)
