@@ -21,27 +21,31 @@ local CONFIG = {
 	HeadOrbitSpeed = 1.9,
 	PullForce = 400,
 	FirePower = 1000,
-	AutoGrabRadius = 20,
-	AutoGrabInterval = 0.35,
+	NearBombRadius = 18,
+	NearBombInterval = 0.3,
 	AvoidRadius = 4.5,
 	AvoidPushSpeed = 24,
-	-- Phao quy dao (3s chon vi tri + xoay 3s)
+	-- Diem & gioi han so luong bom (10 diem / qua; mac dinh 100 diem = 10 qua; Unlock point = 1000 diem = 100 qua)
+	PointsPerBomb = 10,
+	BaseMaxPoints = 100,
+	UnlockedMaxPoints = 1000,
+	-- Phao quy dao (3s chon vi tri + xoay vong 3s)
 	OrbitalMinBombs = 2,
 	OrbitalClimbHeight = 24,
 	OrbitalClimbDuration = 0.7,
-	OrbitalAimSpinDuration = 3.0,    -- 3s chon vi tri & xoay vong tron
+	OrbitalAimSpinDuration = 3.0,
 	OrbitalTotalDuration = 3.7,
 	OrbitalCircleRadius = 7.5,
 	OrbitalSpinSpeed = 8.5,
-	-- Bom nguyen thuy 🤓 (bay len dan, bom gom dan -> vong tron to vua tren dau 3s -> ban theo tam game)
-	PrimalMinBombs = 2,
-	PrimalWideRadius = 18.0,
+	-- Bom nguyen thuy 🤓 (can >= 3 qua: bay len tu tu -> gom lai -> tach xoay quanh minh 3s -> moi qua aim 1 nguoi lao toi)
+	PrimalMinBombs = 3,
 	PrimalClimbHeight = 26.0,
-	PrimalGatherDuration = 1.4,      -- Bay len dan & bom gom dan
-	PrimalAimDuration = 3.0,         -- Vong tron to vua tren dau trong 3s de ngam
-	PrimalHeadCircleRadius = 9.5,    -- Vong tron to vua vua tren dau
-	PrimalHeadHeightOffset = 10.5,
-	PrimalHeadSpinSpeed = 6.0,
+	PrimalClimbDuration = 1.1,       -- Bay len tu tu & gom lai
+	PrimalGatherDuration = 0.6,      -- Gom gon lai truoc khi tach
+	PrimalSpinDuration = 3.0,        -- Tach ra xoay quanh minh trong 3s
+	PrimalOrbitRadius = 13.5,
+	PrimalSpinSpeed = 6.5,
+	PrimalStrikeSpeed = 950,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -63,11 +67,12 @@ local State = {
 	NapBomActive = false,
 	TuDongNapActive = false,
 	UnlockCamActive = false,
+	UnlockPointActive = false,
 	OrbitalRunning = false,
 	PrimalRunning = false,
 }
 
--- mode: "orbit" | "fire" | "orbital" | "primal"
+-- mode: "orbit" | "fire" | "orbital" | "primal_spin" | "primal_aim"
 local Bombs = {}
 local OrbitAngle = 0
 local ActiveConnections = {}
@@ -82,7 +87,6 @@ local OrbitalTimer = 0
 local OrbitalBodyVel = nil
 
 -- Trang thai Bom nguyen thuy 🤓
-local PrimalStartPos = nil
 local PrimalTargetHoverPos = nil
 local PrimalTimer = 0
 local PrimalBodyVel = nil
@@ -100,6 +104,41 @@ end
 local function trackConnection(conn)
 	table.insert(ActiveConnections, conn)
 	return conn
+end
+
+local function getMaxAllowedBombs()
+	local maxPts = State.UnlockPointActive and CONFIG.UnlockedMaxPoints or CONFIG.BaseMaxPoints
+	return math.floor(maxPts / CONFIG.PointsPerBomb)
+end
+
+local function syncGreenPointBarVisual()
+	local targetPts = State.UnlockPointActive and CONFIG.UnlockedMaxPoints or CONFIG.BaseMaxPoints
+	pcall(function()
+		local playerGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		if not playerGui then return end
+		for _, gui in ipairs(playerGui:GetDescendants()) do
+			if gui:IsA("Frame") or gui:IsA("ImageLabel") then
+				local n = string.lower(gui.Name)
+				if string.find(n, "point") or string.find(n, "bar") or string.find(n, "meter") or string.find(n, "energy") or string.find(n, "power") then
+					if State.UnlockPointActive and gui.Size.X.Scale > 0 and gui.Size.X.Scale < 1 then
+						gui:SetAttribute("NoxassOrigXScale", gui:GetAttribute("NoxassOrigXScale") or gui.Size.X.Scale)
+						gui.Size = UDim2.new(1, gui.Size.X.Offset, gui.Size.Y.Scale, gui.Size.Y.Offset)
+					elseif not State.UnlockPointActive and gui:GetAttribute("NoxassOrigXScale") then
+						gui.Size = UDim2.new(gui:GetAttribute("NoxassOrigXScale"), gui.Size.X.Offset, gui.Size.Y.Scale, gui.Size.Y.Offset)
+					end
+				end
+			elseif gui:IsA("TextLabel") then
+				local txt = string.lower(gui.Text)
+				if string.find(txt, "/100") or string.find(txt, "/1000") then
+					if State.UnlockPointActive then
+						gui.Text = tostring(targetPts) .. "/" .. tostring(targetPts)
+					else
+						gui.Text = tostring(CONFIG.BaseMaxPoints) .. "/" .. tostring(CONFIG.BaseMaxPoints)
+					end
+				end
+			end
+		end
+	end)
 end
 
 local function getCharacterParts()
@@ -185,7 +224,7 @@ local function triggerDodgeFromNewBomb(newPart, newEntry)
 	end
 end
 
-local function addBomb(part, headOrbit)
+local function addBomb(part, headOrbit, bypassCap)
 	if not part or not part.Parent or part.Anchored then return nil end
 	local existing = getBombEntry(part)
 	if existing then
@@ -195,12 +234,16 @@ local function addBomb(part, headOrbit)
 		end
 		return existing
 	end
+	if not bypassCap and #Bombs >= getMaxAllowedBombs() then
+		return nil
+	end
 	local entry = {
 		part = part,
 		headOrbit = headOrbit and true or false,
 		headAngle = (#Bombs + 1) * 1.2,
 		mode = "orbit",
 		launchDir = nil,
+		aimTargetPart = nil,
 		phase = 0,
 		dodgeTimer = 0,
 		dodgeDir = Vector3.zero,
@@ -247,7 +290,7 @@ local function getGrabbedBombs()
 	return found
 end
 
-local function scanNearbyBombsLight(originPos, radius)
+local function scanNearBombsLight(originPos, radius)
 	local found = {}
 	local function checkContainer(container)
 		if not container then return end
@@ -273,6 +316,21 @@ local function scanNearbyBombsLight(originPos, radius)
 	checkContainer(Workspace:FindFirstChild("Rockets"))
 	checkContainer(Workspace:FindFirstChild("Missiles"))
 	return found
+end
+
+-- Lay danh sach muc tieu nguoi choi khac de moi qua bom aim vao 1 nguoi
+local function getOtherPlayerRoots()
+	local targets = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer and plr.Character then
+			local hum = plr.Character:FindFirstChildOfClass("Humanoid")
+			local root = plr.Character:FindFirstChild("HumanoidRootPart") or plr.Character:FindFirstChild("Head")
+			if root and root:IsA("BasePart") and (not hum or hum.Health > 0) then
+				table.insert(targets, root)
+			end
+		end
+	end
+	return targets
 end
 
 local function getCrosshairAimData()
@@ -391,28 +449,48 @@ local function actionKhaiHoa()
 	notify("noxass hub v1.1", "🔥 Khai hoa " .. tostring(firedCount) .. " qua (luc 1000)!", 2.5)
 end
 
+-- Nap bom 👍 (ON/OFF): bom o gan hoac dang grab tu nap vao
 local function toggleNapBom()
 	State.NapBomActive = not State.NapBomActive
 	if State.NapBomActive then
+		local char, root, head = getCharacterParts()
+		local anchor = (root and root.Position) or (head and head.Position)
 		for _, b in ipairs(getGrabbedBombs()) do
 			addBomb(b, true)
 		end
-		notify("noxass hub v1.1", "👍 Bat Nap bom: grab bom la bay len dau!", 2.5)
+		if anchor then
+			for _, b in ipairs(scanNearBombsLight(anchor, CONFIG.NearBombRadius)) do
+				addBomb(b, false)
+			end
+		end
+		notify("noxass hub v1.1", "👍 Bat Nap bom: bom o gan & dang grab tu nap!", 2.5)
 	else
 		notify("noxass hub v1.1", "👍 Tat Nap bom.", 2.5)
 	end
 end
 
+-- Tu dong nap 🧲 (ON/OFF): trieu hoi qua nao tu nap qua do, khong gay lag
 local function toggleTuDongNap()
 	State.TuDongNapActive = not State.TuDongNapActive
 	if State.TuDongNapActive then
-		notify("noxass hub v1.1", "🧲 Bat Tu dong nap (nhe, khong lag)!", 2.5)
+		notify("noxass hub v1.1", "🧲 Bat Tu dong nap: trieu hoi bom tu nap (khong lag)!", 2.5)
 	else
 		notify("noxass hub v1.1", "🧲 Tat Tu dong nap.", 2.5)
 	end
 end
 
--- Phao quy dao ☠️: Bay len, cho 3s chon vi tri + xoay vong 3s, tach dan ban roi roi xuong
+-- Unlock point: 100 -> 1000 diem (toi da 100 qua)
+local function toggleUnlockPoint()
+	State.UnlockPointActive = not State.UnlockPointActive
+	syncGreenPointBarVisual()
+	if State.UnlockPointActive then
+		notify("noxass hub v1.1", "⚡ Unlock point ON: 1000 diem (toi da 100 qua)!", 3)
+	else
+		notify("noxass hub v1.1", "⚡ Unlock point OFF: 100 diem (toi da 10 qua).", 2.5)
+	end
+end
+
+-- Phao quy dao ☠️
 local function actionPhaoQuyDao()
 	if State.OrbitalRunning or State.PrimalRunning then
 		notify("noxass hub v1.1", "☠️ Chiêu đang chạy!", 2)
@@ -453,7 +531,7 @@ local function actionPhaoQuyDao()
 	notify("noxass hub v1.1", "☠️ Bay len & xoay 3s — di tam chon vi tri!", 3)
 end
 
--- Bom nguyen thuy 🤓: Bay len dan + bom gom dan -> vong tron to vua tren dau 3s -> ban theo tam game
+-- Bom nguyen thuy 🤓: can >= 3 qua -> bay len tu tu -> gom lai -> tach xoay quanh minh 3s -> moi qua aim 1 nguoi lao toi
 local function actionBomNguyenThuy()
 	if State.OrbitalRunning or State.PrimalRunning then
 		notify("noxass hub v1.1", "🤓 Chiêu đang chạy!", 2)
@@ -468,7 +546,7 @@ local function actionBomNguyenThuy()
 	end
 
 	if #validEntries < CONFIG.PrimalMinBombs then
-		notify("noxass hub v1.1", "🤓 Can it nhat " .. tostring(CONFIG.PrimalMinBombs) .. " qua!", 2.5)
+		notify("noxass hub v1.1", "🤓 Bom nguyên thủy cần từ " .. tostring(CONFIG.PrimalMinBombs) .. " quả trở lên!", 3)
 		return
 	end
 
@@ -476,23 +554,28 @@ local function actionBomNguyenThuy()
 	if not char or not root then return end
 
 	clearHoverMover()
-	PrimalStartPos = root.Position
 	PrimalTargetHoverPos = root.Position + Vector3.new(0, CONFIG.PrimalClimbHeight, 0)
 	PrimalTimer = 0
 	State.PrimalRunning = true
 	PrimalBodyVel = createVerticalHoverVel("NoxassPrimalHover")
 
+	local targets = getOtherPlayerRoots()
 	local total = #validEntries
 	for idx, entry in ipairs(validEntries) do
 		entry.headOrbit = false
-		entry.mode = "primal"
+		entry.mode = "primal_spin"
 		entry.slotIndex = idx
 		entry.slotTotal = total
 		entry.phase = 0
 		entry.firedSpecial = false
+		if #targets > 0 then
+			entry.aimTargetPart = targets[((idx - 1) % #targets) + 1]
+		else
+			entry.aimTargetPart = nil
+		end
 	end
 
-	notify("noxass hub v1.1", "🤓 Bom nguyên thủy: bay len & gom bom dần...", 3)
+	notify("noxass hub v1.1", "🤓 Bom nguyên thủy: bay lên từ từ, gom & xoay 3s rồi aim từng người!", 3)
 end
 
 local function toggleUnlockCam()
@@ -544,7 +627,7 @@ addStroke(LogoButton, 2, true)
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainMenuFrame"
-MainFrame.Size = UDim2.new(0, 248, 0, 326)
+MainFrame.Size = UDim2.new(0, 248, 0, 366)
 MainFrame.Position = UDim2.new(0, 76, 0.065, 0)
 MainFrame.BackgroundColor3 = CONFIG.Theme.BgDark
 MainFrame.Visible = false
@@ -685,7 +768,8 @@ makeButton(2, "Nạp bom 👍", true, function() return State.NapBomActive end, 
 makeButton(3, "Tự động nạp 🧲", true, function() return State.TuDongNapActive end, toggleTuDongNap)
 makeButton(4, "Pháo quỹ đạo ☠️", false, nil, actionPhaoQuyDao)
 makeButton(5, "Bom nguyên thủy 🤓", false, nil, actionBomNguyenThuy)
-makeButton(6, "Unlock cam 📷", true, function() return State.UnlockCamActive end, toggleUnlockCam)
+makeButton(6, "Unlock point ⚡", true, function() return State.UnlockPointActive end, toggleUnlockPoint)
+makeButton(7, "Unlock cam 📷", true, function() return State.UnlockCamActive end, toggleUnlockCam)
 
 LogoButton.MouseButton1Click:Connect(function()
 	State.MenuOpen = not State.MenuOpen
@@ -697,8 +781,22 @@ CloseBtn.MouseButton1Click:Connect(function()
 	MainFrame.Visible = false
 end)
 
+-- Lang nghe khi co qua bom/rocket moi duoc trieu hoi (su kien nhe, khong quet full map)
+trackConnection(Workspace.DescendantAdded:Connect(function(desc)
+	if not State.TuDongNapActive then return end
+	if desc:IsA("BasePart") or desc:IsA("Model") or desc:IsA("Tool") then
+		task.defer(function()
+			if not State.TuDongNapActive then return end
+			local p = resolveProjectilePart(desc)
+			if p and not getBombEntry(p) then
+				addBomb(p, false)
+			end
+		end)
+	end
+end))
+
 -- =================== VONG LAP CHINH ===================
-local autoScanAccum = 0
+local nearScanAccum = 0
 local grabScanAccum = 0
 
 trackConnection(RunService.Heartbeat:Connect(function(dt)
@@ -720,6 +818,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end)
 	end
 
+	-- Nap bom (ON): bom o gan hoac dang grab tu nap vao
 	grabScanAccum += dt
 	if State.NapBomActive and grabScanAccum >= 0.08 then
 		grabScanAccum = 0
@@ -730,12 +829,12 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	autoScanAccum += dt
-	if State.TuDongNapActive and autoScanAccum >= CONFIG.AutoGrabInterval then
-		autoScanAccum = 0
-		for _, obj in ipairs(scanNearbyBombsLight(rootPos, CONFIG.AutoGrabRadius)) do
-			if not getBombEntry(obj) then
-				addBomb(obj, false)
+	nearScanAccum += dt
+	if State.NapBomActive and nearScanAccum >= CONFIG.NearBombInterval then
+		nearScanAccum = 0
+		for _, b in ipairs(scanNearBombsLight(rootPos, CONFIG.NearBombRadius)) do
+			if not getBombEntry(b) then
+				addBomb(b, false)
 			end
 		end
 	end
@@ -783,15 +882,16 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	end
 
 	-- Xu ly Bom nguyen thuy 🤓:
-	-- 0 -> 1.4s: bay len dan & bom tu vong rong gom dan ve
-	-- 1.4 -> 4.4s (3.0s): bay len tren dau gom thanh vong tron to vua vua de ngam
-	-- >= 4.4s: ban theo tam cua game & roi xuong
+	-- 0 -> 1.1s: bay len tu tu & gom lai
+	-- 1.1 -> 1.7s: gom gon lai
+	-- 1.7 -> 4.7s (3.0s): tach ra xoay quanh minh 3s
+	-- >= 4.7s: moi qua aim 1 nguoi va lao toi no
 	if State.PrimalRunning then
 		PrimalTimer += dt
 
 		if PrimalBodyVel and root then
-			if PrimalTimer <= CONFIG.PrimalGatherDuration then
-				local climbSpeed = CONFIG.PrimalClimbHeight / CONFIG.PrimalGatherDuration
+			if PrimalTimer <= CONFIG.PrimalClimbDuration then
+				local climbSpeed = CONFIG.PrimalClimbHeight / CONFIG.PrimalClimbDuration
 				PrimalBodyVel.Velocity = Vector3.new(0, climbSpeed, 0)
 			else
 				local yDiff = (PrimalTargetHoverPos and (PrimalTargetHoverPos.Y - root.Position.Y)) or 0
@@ -799,18 +899,30 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			end
 		end
 
-		local primalEndTime = CONFIG.PrimalGatherDuration + CONFIG.PrimalAimDuration
-		if PrimalTimer >= primalEndTime then
+		local spinStart = CONFIG.PrimalClimbDuration + CONFIG.PrimalGatherDuration
+		local aimStart = spinStart + CONFIG.PrimalSpinDuration
+
+		if PrimalTimer >= aimStart then
+			local targets = getOtherPlayerRoots()
+			local tIdx = 1
 			for _, entry in ipairs(Bombs) do
-				if entry.mode == "primal" and entry.part and entry.part.Parent and not entry.part.Anchored then
-					entry.mode = "fire"
-					entry.launchDir = currentAimDir
+				if entry.mode == "primal_spin" and entry.part and entry.part.Parent and not entry.part.Anchored then
+					entry.mode = "primal_aim"
 					entry.phase = 0
+					if #targets > 0 then
+						if not entry.aimTargetPart or not entry.aimTargetPart.Parent then
+							entry.aimTargetPart = targets[tIdx]
+							tIdx = (tIdx % #targets) + 1
+						end
+					else
+						entry.aimTargetPart = nil
+						entry.launchDir = currentAimDir
+					end
 				end
 			end
 			clearHoverMover()
 			State.PrimalRunning = false
-			notify("noxass hub v1.1", "🤓 Da ban theo tam game!", 2)
+			notify("noxass hub v1.1", "🤓 Mỗi quả đang aim 1 người lao tới!", 2.5)
 		end
 	end
 
@@ -854,6 +966,28 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 					entry.mode = "orbit"
 					entry.phase = 0
 				end
+			elseif entry.mode == "primal_aim" then
+				entry.phase += dt
+				local aimPos = nil
+				if entry.aimTargetPart and entry.aimTargetPart.Parent then
+					aimPos = entry.aimTargetPart.Position
+				end
+				local dir
+				if aimPos then
+					local delta = aimPos - part.Position
+					dir = delta.Magnitude > 0.1 and delta.Unit or currentAimDir
+				else
+					dir = (entry.launchDir or currentAimDir).Unit
+				end
+				pcall(function()
+					part.AssemblyLinearVelocity = dir * CONFIG.PrimalStrikeSpeed
+					part.AssemblyAngularVelocity = Vector3.zero
+				end)
+				if entry.phase > 2.2 then
+					entry.mode = "orbit"
+					entry.phase = 0
+					entry.aimTargetPart = nil
+				end
 			elseif entry.mode == "orbital" and OrbitalCenterPos then
 				local spinElapsed = math.max(0, OrbitalTimer - CONFIG.OrbitalClimbDuration)
 				local count = math.max(entry.slotTotal or total, 1)
@@ -878,32 +1012,37 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 						+ (OrbitalUpVec * (math.sin(spinAng) * curRadius))
 					moveBombSmooth(part, OrbitalCenterPos + offset, CONFIG.PullForce, avoidVec)
 				end
-			elseif entry.mode == "primal" then
+			elseif entry.mode == "primal_spin" then
 				local count = math.max(entry.slotTotal or total, 1)
 				local baseAng = (((entry.slotIndex or i) - 1) / count) * (math.pi * 2)
+				local spinStart = CONFIG.PrimalClimbDuration + CONFIG.PrimalGatherDuration
 
-				if PrimalTimer <= CONFIG.PrimalGatherDuration then
-					-- Bay len dan & bom tu vong rong gom dan lai
-					local progress = math.clamp(PrimalTimer / CONFIG.PrimalGatherDuration, 0, 1)
-					local curRadius = CONFIG.PrimalWideRadius * (1 - progress * 0.55)
-					local ang = OrbitAngle + baseAng + (PrimalTimer * CONFIG.OrbitSpeed)
-					local p = rootPos + Vector3.new(
-						math.cos(ang) * curRadius,
-						CONFIG.OrbitHeightOffset * (1 + progress * 0.4),
-						math.sin(ang) * curRadius
-					)
-					moveBombSmooth(part, p, CONFIG.PullForce, avoidVec)
+				if PrimalTimer < CONFIG.PrimalClimbDuration then
+					-- Bay len tu tu & gom lai ve gan nguoi
+					local pRatio = math.clamp(PrimalTimer / CONFIG.PrimalClimbDuration, 0, 1)
+					local r = math.max(CONFIG.OrbitRadius * (1 - pRatio * 0.65), 3.0)
+					local ang = OrbitAngle + baseAng
+					local targetP = rootPos + Vector3.new(math.cos(ang) * r, 4.5, math.sin(ang) * r)
+					moveBombSmooth(part, targetP, CONFIG.PullForce, avoidVec)
+				elseif PrimalTimer < spinStart then
+					-- Gom lai gon gang quanh nguoi
+					local gRatio = math.clamp((PrimalTimer - CONFIG.PrimalClimbDuration) / CONFIG.PrimalGatherDuration, 0, 1)
+					local r = 3.0 - (gRatio * 1.2)
+					local ang = OrbitAngle + baseAng + (PrimalTimer * 3.0)
+					local targetP = rootPos + Vector3.new(math.cos(ang) * r, 3.5, math.sin(ang) * r)
+					moveBombSmooth(part, targetP, CONFIG.PullForce, avoidVec)
 				else
-					-- Gom thanh 1 vong tron to vua vua tren dau trong 3s de ngam
-					local aimElapsed = PrimalTimer - CONFIG.PrimalGatherDuration
-					local spinAng = baseAng + (aimElapsed * CONFIG.PrimalHeadSpinSpeed)
-					local circleCenter = headPos + Vector3.new(0, CONFIG.PrimalHeadHeightOffset, 0)
-					local p = circleCenter + Vector3.new(
-						math.cos(spinAng) * CONFIG.PrimalHeadCircleRadius,
-						0,
-						math.sin(spinAng) * CONFIG.PrimalHeadCircleRadius
+					-- Tach ra xoay quanh minh trong 3s
+					local spinElapsed = PrimalTimer - spinStart
+					local spreadRatio = math.clamp(spinElapsed / 0.45, 0, 1)
+					local curR = 1.8 + (spreadRatio * (CONFIG.PrimalOrbitRadius - 1.8))
+					local ang = baseAng + (spinElapsed * CONFIG.PrimalSpinSpeed)
+					local targetP = rootPos + Vector3.new(
+						math.cos(ang) * curR,
+						3.5 + math.sin(spinElapsed * 3 + i) * 1.5,
+						math.sin(ang) * curR
 					)
-					moveBombSmooth(part, p, CONFIG.PullForce, avoidVec)
+					moveBombSmooth(part, targetP, CONFIG.PullForce, avoidVec)
 				end
 			elseif entry.headOrbit then
 				entry.headAngle = (entry.headAngle + CONFIG.HeadOrbitSpeed * dt) % (math.pi * 2)
@@ -938,6 +1077,9 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	if State.UnlockCamActive then
 		task.delay(0.25, applyCameraState)
 	end
+	if State.UnlockPointActive then
+		task.delay(0.3, syncGreenPointBarVisual)
+	end
 end))
 
-notify("noxass hub v1.1", "Da them Bom nguyen thuy 🤓 & Phao quy dao xoay 3s!", 3.5)
+notify("noxass hub v1.1", "Sẵn sàng! Bom nguyên thủy ≥3 quả, Nạp/Tự động nạp & Unlock point 1000!", 3.5)
