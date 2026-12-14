@@ -17,24 +17,21 @@ end
 -- =================== CAU HINH ===================
 local CONFIG = {
 	LogoSize = 46,
-	OrbitRadius = 16.5,              -- Rong hon ti xiu & tach deu
-	OrbitHeightOffset = 10.2,        -- Cao & tach xa mat dat/nhan vat
+	OrbitRadius = 16.5,
+	OrbitHeightOffset = 10.2,
 	OrbitSpeed = 1.85,
 	HeadOrbitRadius = 10.5,
 	HeadOrbitHeight = 6.6,
 	HeadOrbitSpeed = 1.85,
 	PullForce = 320,
 	FirePower = 1000,
-	SummonCount = 10,
-	SummonRadius = 160,
-	CatchRadius = 18,
-	GrabScanInterval = 0.12,
-	EspRefreshInterval = 0.65,
+	CatchHandRadius = 6.5,           -- Chi bat dung vat dang grab/sat tay de khong lag
+	GrabScanInterval = 0.22,
+	EspRefreshInterval = 0.85,
 	AvoidRadius = 7.2,
 	AvoidPushSpeed = 18,
-	-- Cham vat the: dung im tam thoi, het cham thi xoay tiep
 	ObstacleStopHoldTime = 0.28,
-	-- Bom huy diet (thay cho Aim bot): bay qua quay quanh -> gom dan -> bam theo nguoi chay -> cham vao no
+	-- Bom huy diet
 	DestroyerMaxSearchDist = 140,
 	DestroyerOrbitRadius = 11.5,
 	DestroyerOrbitSpeed = 5.2,
@@ -48,7 +45,7 @@ local CONFIG = {
 	OrbitalTotalDuration = 3.7,
 	OrbitalCircleRadius = 8.5,
 	OrbitalSpinSpeed = 8.5,
-	-- Bom nguyen thuy: bay len tu tu -> chon 1 nguoi khong o trong nha -> ban len troi -> lao vao nguoi bi chon
+	-- Bom nguyen thuy
 	PrimalMinBombs = 1,
 	PrimalClimbHeight = 26.0,
 	PrimalClimbDuration = 1.35,
@@ -101,6 +98,20 @@ local PrimalBodyVel = nil
 local PrimalTargetRoot = nil
 local PrimalSkyApexPos = nil
 
+-- Lop chan client kick cuc bo nhe (khong the chan server/Roblox ban)
+pcall(function()
+	if hookmetamethod and getnamecallmethod then
+		local oldNamecall
+		oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+			local method = getnamecallmethod()
+			if self == LocalPlayer and (method == "Kick" or method == "kick") then
+				return nil
+			end
+			return oldNamecall(self, ...)
+		end)
+	end
+end)
+
 local function notify(title, text, duration)
 	pcall(function()
 		StarterGui:SetCore("SendNotification", {
@@ -134,10 +145,11 @@ local function isIgnoredWorldPart(part)
 			return true
 		end
 	end
-	if part.Size.Magnitude > 18 then return true end
+	if part.Size.Magnitude > 14 then return true end
 	return false
 end
 
+-- Bao gom ca bom/rocket/missile VA dao phay (cleaver / knife / blade / dao)
 local function matchesProjectileKeyword(nameStr)
 	if not nameStr then return false end
 	local s = string.lower(nameStr)
@@ -150,6 +162,10 @@ local function matchesProjectileKeyword(nameStr)
 		or string.find(s, "proj")
 		or string.find(s, "warhead")
 		or string.find(s, "nuke")
+		or string.find(s, "cleaver")
+		or string.find(s, "knife")
+		or string.find(s, "blade")
+		or string.find(s, "dao")
 end
 
 local function resolveProjectilePart(obj, allowHeldInChar)
@@ -182,9 +198,9 @@ local function resolveProjectilePart(obj, allowHeldInChar)
 		if primary and primary:IsA("BasePart") and not isIgnoredWorldPart(primary) then
 			return primary
 		end
-		for _, desc in ipairs(obj:GetDescendants()) do
-			if desc:IsA("BasePart") and not isIgnoredWorldPart(desc) then
-				return desc
+		for _, child in ipairs(obj:GetChildren()) do
+			if child:IsA("BasePart") and not isIgnoredWorldPart(child) then
+				return child
 			end
 		end
 	end
@@ -192,7 +208,7 @@ local function resolveProjectilePart(obj, allowHeldInChar)
 	return nil
 end
 
--- =================== ESP BOM VIEN HONG ===================
+-- =================== ESP BOM & DAO PHAY VIEN HONG ===================
 local function clearEspVisuals()
 	for _, child in ipairs(EspFolder:GetChildren()) do
 		pcall(function() child:Destroy() end)
@@ -210,7 +226,7 @@ local function scanAllProjectilesForEsp()
 		end
 	end
 
-	local function checkContainer(container, deep)
+	local function checkContainer(container)
 		if not container then return end
 		for _, obj in ipairs(container:GetChildren()) do
 			local p = resolveProjectilePart(obj, false)
@@ -221,25 +237,18 @@ local function scanAllProjectilesForEsp()
 					local cp = resolveProjectilePart(child, false)
 					if cp then
 						pushPart(cp)
-					elseif deep and (child:IsA("Model") or child:IsA("Folder")) then
-						for _, sub in ipairs(child:GetChildren()) do
-							local sp = resolveProjectilePart(sub, false)
-							if sp then
-								pushPart(sp)
-							end
-						end
 					end
 				end
 			end
 		end
 	end
 
-	checkContainer(Workspace:FindFirstChild("Bombs"), true)
-	checkContainer(Workspace:FindFirstChild("Rockets"), true)
-	checkContainer(Workspace:FindFirstChild("Missiles"), true)
-	checkContainer(Workspace:FindFirstChild("Active"), true)
-	checkContainer(Workspace:FindFirstChild("Items"), true)
-	checkContainer(Workspace, true)
+	checkContainer(Workspace:FindFirstChild("Bombs"))
+	checkContainer(Workspace:FindFirstChild("Rockets"))
+	checkContainer(Workspace:FindFirstChild("Missiles"))
+	checkContainer(Workspace:FindFirstChild("Active"))
+	checkContainer(Workspace:FindFirstChild("Items"))
+	checkContainer(Workspace)
 	return found
 end
 
@@ -270,19 +279,18 @@ local function toggleEspBomb()
 	State.EspBombActive = not State.EspBombActive
 	if State.EspBombActive then
 		refreshEspPinkBorders()
-		notify("noxass hub v1", "🩷 Bật ESP bom: toàn bộ bom có viền hồng!", 2.5)
+		notify("noxass hub v1", "🩷 Bật ESP: bom, rocket & dao phay có viền hồng!", 2.5)
 	else
 		clearEspVisuals()
-		notify("noxass hub v1", "🩷 Tắt ESP bom.", 2.5)
+		notify("noxass hub v1", "🩷 Tắt ESP.", 2.5)
 	end
 end
 
--- =================== QUAN LY BOM & VA CHAM VAT THE ===================
+-- =================== QUAN LY BOM & DAO PHAY ===================
 local function isTargetInsideHouse(targetPart)
 	if not targetPart or not targetPart.Parent then return true end
 	local pos = targetPart.Position
 
-	-- Kiem tra mai/tran nha phia tren nguoi choi
 	local params = RaycastParams.new()
 	local filterList = {}
 	if LocalPlayer.Character then table.insert(filterList, LocalPlayer.Character) end
@@ -299,13 +307,11 @@ local function isTargetInsideHouse(targetPart)
 			or string.find(parentName, "house") or string.find(parentName, "building") or string.find(parentName, "home") then
 			return true
 		end
-		-- Neu co vat the lon o tren dau (mai/san nha)
 		if hitObj.Size.Magnitude >= 8 then
 			return true
 		end
 	end
 
-	-- Kiem tra ten model/folder cha co chua tu khoa nha/cua/building
 	local cur = targetPart.Parent
 	while cur and cur ~= Workspace do
 		local n = string.lower(cur.Name)
@@ -368,7 +374,6 @@ local function hookPartObstacleStop(entry, part)
 					return
 				end
 			end
-			-- Va vao vat the/tuong/dat: dung im tam thoi, het cham moi xoay tiep
 			if entry.mode == "orbit" or entry.mode == "orbital" then
 				entry.stopHoldTimer = CONFIG.ObstacleStopHoldTime
 				pcall(function()
@@ -414,7 +419,8 @@ local function addBomb(part, headOrbit, bypassCap)
 	return entry
 end
 
-local function getGrabbedBombs()
+-- Chi bat dung vat dang grab hoac o rat sat tay de khong gay lag
+local function getGrabbedBombsOnly()
 	local char, root, head = getCharacterParts()
 	local found = {}
 	local seen = {}
@@ -432,8 +438,8 @@ local function getGrabbedBombs()
 		if resolved then
 			push(resolved)
 		elseif item:IsA("Tool") then
-			for _, desc in ipairs(item:GetDescendants()) do
-				local p = resolveProjectilePart(desc, true)
+			for _, child in ipairs(item:GetChildren()) do
+				local p = resolveProjectilePart(child, true)
 				if p then
 					push(p)
 				end
@@ -441,89 +447,19 @@ local function getGrabbedBombs()
 		end
 	end
 
-	local anchor = (root and root.Position) or (head and head.Position)
-	if anchor then
-		local function scanNearContainer(container, deep)
-			if not container then return end
-			for _, obj in ipairs(container:GetChildren()) do
-				local p = resolveProjectilePart(obj, false)
-				if p and (p.Position - anchor).Magnitude <= CONFIG.CatchRadius then
-					push(p)
-				elseif obj:IsA("Model") or obj:IsA("Folder") then
-					for _, child in ipairs(obj:GetChildren()) do
-						local cp = resolveProjectilePart(child, false)
-						if cp and (cp.Position - anchor).Magnitude <= CONFIG.CatchRadius then
-							push(cp)
-						elseif deep and (child:IsA("Model") or child:IsA("Folder")) then
-							for _, sub in ipairs(child:GetChildren()) do
-								local sp = resolveProjectilePart(sub, false)
-								if sp and (sp.Position - anchor).Magnitude <= CONFIG.CatchRadius then
-									push(sp)
-								end
-							end
-						end
-					end
-				end
-			end
-		end
+	local rightHand = char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm")
+	local leftHand = char:FindFirstChild("LeftHand") or char:FindFirstChild("Left Arm")
+	local handPos = (rightHand and rightHand.Position) or (leftHand and leftHand.Position) or (head and head.Position) or (root and root.Position)
 
-		scanNearContainer(Workspace:FindFirstChild("Bombs"), true)
-		scanNearContainer(Workspace:FindFirstChild("Rockets"), true)
-		scanNearContainer(Workspace:FindFirstChild("Missiles"), true)
-		scanNearContainer(Workspace:FindFirstChild("Active"), true)
-		scanNearContainer(Workspace, true)
-	end
-
-	return found
-end
-
-local function scanSummonCandidates(limit)
-	local found = {}
-	local seen = {}
-	local char, root, head = getCharacterParts()
-	local anchor = (root and root.Position) or (head and head.Position) or Vector3.zero
-	local maxCheck = math.max((limit or 10) * 6, 60)
-
-	local function push(p)
-		if p and not seen[p] then
-			seen[p] = true
-			table.insert(found, p)
-		end
-	end
-
-	local function collectFromContainer(container, deep)
-		if not container or #found >= maxCheck then return end
-		for _, obj in ipairs(container:GetChildren()) do
-			if #found >= maxCheck then break end
+	if handPos then
+		for _, obj in ipairs(Workspace:GetChildren()) do
 			local p = resolveProjectilePart(obj, false)
-			if p and (p.Position - anchor).Magnitude <= CONFIG.SummonRadius then
+			if p and (p.Position - handPos).Magnitude <= CONFIG.CatchHandRadius then
 				push(p)
-			elseif obj:IsA("Model") or obj:IsA("Folder") then
-				for _, child in ipairs(obj:GetChildren()) do
-					if #found >= maxCheck then break end
-					local cp = resolveProjectilePart(child, false)
-					if cp and (cp.Position - anchor).Magnitude <= CONFIG.SummonRadius then
-						push(cp)
-					elseif deep and (child:IsA("Model") or child:IsA("Folder")) then
-						for _, sub in ipairs(child:GetChildren()) do
-							if #found >= maxCheck then break end
-							local sp = resolveProjectilePart(sub, false)
-							if sp and (sp.Position - anchor).Magnitude <= CONFIG.SummonRadius then
-								push(sp)
-							end
-						end
-					end
-				end
 			end
 		end
 	end
 
-	collectFromContainer(Workspace:FindFirstChild("Bombs"), true)
-	collectFromContainer(Workspace:FindFirstChild("Rockets"), true)
-	collectFromContainer(Workspace:FindFirstChild("Missiles"), true)
-	collectFromContainer(Workspace:FindFirstChild("Active"), true)
-	collectFromContainer(Workspace:FindFirstChild("Items"), true)
-	collectFromContainer(Workspace, true)
 	return found
 end
 
@@ -552,7 +488,6 @@ local function getCrosshairAimData()
 	return farPoint, aimDir
 end
 
--- Kiem tra vat can phia truoc: neu sap cham vat the thi dung im
 local function isBlockedAhead(part, targetPos)
 	if not part or not part.Parent or not targetPos then return false end
 	local delta = targetPos - part.Position
@@ -567,7 +502,7 @@ local function isBlockedAhead(part, targetPos)
 	params.FilterType = Enum.RaycastFilterType.Exclude
 
 	local hit = Workspace:Raycast(part.Position, delta.Unit * math.min(dist + 1.2, 4.0), params)
-	if hit and hit.Instance and not hit.Instance.CanCollide == false then
+	if hit and hit.Instance and hit.Instance.CanCollide ~= false then
 		if hit.Distance < 1.35 and hit.Instance.Size.Magnitude >= 4 then
 			return true
 		end
@@ -668,7 +603,7 @@ end
 -- =================== CAC CHUC NANG ===================
 local function actionKhaiHoa()
 	if #Bombs == 0 then
-		notify("noxass hub v1", "Chưa có quả nào để khai hỏa!", 2.5)
+		notify("noxass hub v1", "Chưa có bom/dao nào để khai hỏa!", 2.5)
 		return
 	end
 	local _, aimDir = getCrosshairAimData()
@@ -682,40 +617,21 @@ local function actionKhaiHoa()
 			firedCount += 1
 		end
 	end
-	notify("noxass hub v1", "🔥 Khai hỏa " .. tostring(firedCount) .. " quả!", 2.5)
+	notify("noxass hub v1", "🔥 Khai hỏa " .. tostring(firedCount) .. " mục tiêu!", 2.5)
 end
 
 local function toggleNapBom()
 	State.NapBomActive = not State.NapBomActive
 	if State.NapBomActive then
-		for _, b in ipairs(getGrabbedBombs()) do
+		for _, b in ipairs(getGrabbedBombsOnly()) do
 			addBomb(b, true)
 		end
-		notify("noxass hub v1", "👍 Bật Nạp bom: grab & nạp bom/rocket mượt!", 2.5)
+		notify("noxass hub v1", "👍 Bật Nạp bom: chỉ grab bom/dao, không lag!", 2.5)
 	else
 		notify("noxass hub v1", "👍 Tắt Nạp bom.", 2.5)
 	end
 end
 
-local function actionTrieuHoi10Bom()
-	local candidates = scanSummonCandidates(CONFIG.SummonCount)
-	local addedCount = 0
-
-	for _, part in ipairs(candidates) do
-		if addedCount >= CONFIG.SummonCount then break end
-		if not getBombEntry(part) then
-			local e = addBomb(part, false)
-			if e then
-				addedCount += 1
-			end
-		end
-	end
-
-	local countNow = math.min(#Bombs, CONFIG.SummonCount)
-	notify("noxass hub v1", "💣 Triệu hồi & nạp " .. tostring(addedCount) .. " quả bom/rocket (đang có " .. tostring(countNow) .. "/10)!", 3)
-end
-
--- Bom huy diet (thay cho Aim bot): chon 1 nguoi gan (khong phai minh) -> bay qua quay quanh -> gom dan -> chay theo nguoi bi chon -> cham vao no
 local function actionBomHuyDiet()
 	local validEntries = {}
 	for _, entry in ipairs(Bombs) do
@@ -725,17 +641,7 @@ local function actionBomHuyDiet()
 	end
 
 	if #validEntries == 0 then
-		local near = scanSummonCandidates(1)
-		if near[1] then
-			local added = addBomb(near[1], false, true)
-			if added then
-				table.insert(validEntries, added)
-			end
-		end
-	end
-
-	if #validEntries == 0 then
-		notify("noxass hub v1", "🎯 Không có quả bom nào để làm Bom hủy diệt!", 2.5)
+		notify("noxass hub v1", "🎯 Cần nạp bom hoặc dao phay trước!", 2.5)
 		return
 	end
 
@@ -744,7 +650,7 @@ local function actionBomHuyDiet()
 		targets = getOtherPlayerRoots(false, nil)
 	end
 	if #targets == 0 then
-		notify("noxass hub v1", "🎯 Không có người chơi khác ở gần để làm mục tiêu!", 2.5)
+		notify("noxass hub v1", "🎯 Không tìm thấy người chơi khác ở gần!", 2.5)
 		return
 	end
 
@@ -788,7 +694,7 @@ local function actionPhaoQuyDao()
 	end
 
 	if #validEntries < CONFIG.OrbitalMinBombs then
-		notify("noxass hub v1", "☠️ Cần ít nhất " .. tostring(CONFIG.OrbitalMinBombs) .. " quả!", 2.5)
+		notify("noxass hub v1", "☠️ Cần ít nhất " .. tostring(CONFIG.OrbitalMinBombs) .. " quả/dao!", 2.5)
 		return
 	end
 
@@ -815,7 +721,6 @@ local function actionPhaoQuyDao()
 	notify("noxass hub v1", "☠️ Bay lên & xoay 3s — di tâm chọn vị trí!", 3)
 end
 
--- Bom nguyen thuy: bay len tu tu -> chon 1 nguoi khong o trong nha -> ban toan bo bom len troi -> lao vao nguoi bi chon
 local function actionBomNguyenThuy()
 	if State.OrbitalRunning or State.PrimalRunning then
 		notify("noxass hub v1", "🤓 Chiêu đang chạy!", 2)
@@ -830,7 +735,7 @@ local function actionBomNguyenThuy()
 	end
 
 	if #validEntries < CONFIG.PrimalMinBombs then
-		notify("noxass hub v1", "🤓 Cần ít nhất 1 quả bom để dùng Bom nguyên thủy!", 2.5)
+		notify("noxass hub v1", "🤓 Cần ít nhất 1 quả bom/dao để dùng Bom nguyên thủy!", 2.5)
 		return
 	end
 
@@ -880,7 +785,7 @@ local function toggleUnlockCam()
 	end
 end
 
--- =================== GIAO DIEN (KEO THA DUOC TREN MOBILE & PC) ===================
+-- =================== GIAO DIEN (KEO THA & CUON DUOC TREN MOBILE & PC) ===================
 local function makeDraggable(dragHandle, targetFrame)
 	local dragging = false
 	local dragInput = nil
@@ -957,7 +862,7 @@ LogoButton.Name = "NoxassLogoButton"
 LogoButton.Size = UDim2.new(0, CONFIG.LogoSize, 0, CONFIG.LogoSize)
 LogoButton.Position = UDim2.new(0, 16, 0.35, 0)
 LogoButton.BackgroundColor3 = CONFIG.Theme.BgCard
-LogoButton.Text = "💣"
+LogoButton.Text = "🔪"
 LogoButton.TextSize = 22
 LogoButton.Font = Enum.Font.GothamBold
 LogoButton.TextColor3 = CONFIG.Theme.TextMain
@@ -969,7 +874,7 @@ makeDraggable(LogoButton, LogoButton)
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainMenuFrame"
-MainFrame.Size = UDim2.new(0, 240, 0, 210)
+MainFrame.Size = UDim2.new(0, 240, 0, 200)
 MainFrame.Position = UDim2.new(0, 72, 0.14, 0)
 MainFrame.BackgroundColor3 = CONFIG.Theme.BgDark
 MainFrame.Visible = false
@@ -991,7 +896,7 @@ local TitleLabel = Instance.new("TextLabel")
 TitleLabel.Size = UDim2.new(1, -44, 0, 19)
 TitleLabel.Position = UDim2.new(0, 12, 0, 4)
 TitleLabel.BackgroundTransparency = 1
-TitleLabel.Text = "💣 noxass hub"
+TitleLabel.Text = "🔪 noxass hub"
 TitleLabel.TextColor3 = CONFIG.Theme.TextMain
 TitleLabel.TextSize = 14
 TitleLabel.Font = Enum.Font.GothamBold
@@ -1123,11 +1028,10 @@ end
 makeButton(1, "Khai hỏa 🔥", false, nil, actionKhaiHoa)
 makeButton(2, "Nạp bom 👍", true, function() return State.NapBomActive end, toggleNapBom)
 makeButton(3, "ESP bom 🩷", true, function() return State.EspBombActive end, toggleEspBomb)
-makeButton(4, "Triệu hồi 10 quả bom 💣", false, nil, actionTrieuHoi10Bom)
-makeButton(5, "Bom hủy diệt 🎯", false, nil, actionBomHuyDiet)
-makeButton(6, "Pháo quỹ đạo ☠️", false, nil, actionPhaoQuyDao)
-makeButton(7, "Bom nguyên thủy 🤓", false, nil, actionBomNguyenThuy)
-makeButton(8, "Unlock cam 📷", true, function() return State.UnlockCamActive end, toggleUnlockCam)
+makeButton(4, "Bom hủy diệt 🎯", false, nil, actionBomHuyDiet)
+makeButton(5, "Pháo quỹ đạo ☠️", false, nil, actionPhaoQuyDao)
+makeButton(6, "Bom nguyên thủy 🤓", false, nil, actionBomNguyenThuy)
+makeButton(7, "Unlock cam 📷", true, function() return State.UnlockCamActive end, toggleUnlockCam)
 
 LogoButton.MouseButton1Click:Connect(function()
 	State.MenuOpen = not State.MenuOpen
@@ -1173,7 +1077,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	grabScanAccum += dt
 	if State.NapBomActive and grabScanAccum >= CONFIG.GrabScanInterval then
 		grabScanAccum = 0
-		for _, b in ipairs(getGrabbedBombs()) do
+		for _, b in ipairs(getGrabbedBombsOnly()) do
 			if not getBombEntry(b) then
 				addBomb(b, true)
 			end
@@ -1248,7 +1152,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			end
 			clearHoverMover()
 			State.PrimalRunning = false
-			notify("noxass hub v1", "🤓 Toàn bộ bom đã bay lên trời & lao vào mục tiêu!", 2.5)
+			notify("noxass hub v1", "🤓 Toàn bộ bom/dao đã bay lên trời & lao vào mục tiêu!", 2.5)
 		elseif PrimalTimer >= skyStart then
 			for _, entry in ipairs(Bombs) do
 				if entry.mode == "primal_rise" then
@@ -1327,7 +1231,6 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 						part.AssemblyLinearVelocity = delta.Magnitude > 0.1 and (delta.Unit * chaseSpeed) or Vector3.zero
 						part.AssemblyAngularVelocity = Vector3.zero
 					end)
-					-- Khi da gom cham vao nguoi bi chon thi lao manh cham no
 					if distToTarget <= 3.6 and convergeRatio >= 0.55 then
 						local hitDelta = tPos - part.Position
 						pcall(function()
@@ -1443,4 +1346,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	end
 end))
 
-notify("noxass hub v1", "Sẵn sàng v1! Vòng rộng & tách đều, chạm vật dừng xoay tiếp, Bom hủy diệt & Bom nguyên thủy!", 3.5)
+notify("noxass hub v1", "Sẵn sàng v1! Chỉ grab hết lag, hỗ trợ dao phay & bỏ triệu hồi 10 bom!", 3.5)
