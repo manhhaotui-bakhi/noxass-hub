@@ -6,7 +6,6 @@ local StarterGui = game:GetService("StarterGui")
 local UserInputService = game:GetService("UserInputService")
 
 local LocalPlayer = Players.LocalPlayer
-local Camera = Workspace.CurrentCamera
 
 if CoreGui:FindFirstChild("NoxassHubGui") then
 	CoreGui.NoxassHubGui:Destroy()
@@ -47,7 +46,6 @@ local State = {
 	AimPoint = nil,
 }
 
--- Moi phan tu: { part = BasePart, headOrbit = bool, headAngle = number, mode = "orbit"|"launch"|"orbital", targetPos = Vector3|nil, phase = number }
 local Bombs = {}
 local OrbitAngle = 0
 local ActiveConnections = {}
@@ -131,7 +129,6 @@ local function findGrabbedOrNearbyBomb()
 	if not char or (not root and not head) then return nil end
 	local anchor = (head and head.Position) or root.Position
 
-	-- Uu tien bom dang nam trong Tool hoac sat tay/nguoi khi grab
 	for _, item in ipairs(char:GetChildren()) do
 		if item:IsA("Tool") then
 			for _, desc in ipairs(item:GetDescendants()) do
@@ -198,7 +195,6 @@ end
 
 -- =================== 5 CHUC NANG CHINH ===================
 
--- 1. Nap bom 👍: Qua bom dang bi grab bay len va quay vong tron xung quanh dau
 local function actionNapBom()
 	local char, root, head = getCharacterParts()
 	if not char or (not root and not head) then
@@ -219,7 +215,6 @@ local function actionNapBom()
 	end
 end
 
--- 2. Khai hoa 🔥: Ban cac qua bom da nap/gom ve vi tri muc tieu
 local function actionKhaiHoa()
 	if #Bombs == 0 then
 		notify("noxass hub v1.1", "Chua co bom nao de khai hoa!", 2.5)
@@ -238,7 +233,6 @@ local function actionKhaiHoa()
 	notify("noxass hub v1.1", "🔥 Khai hoa " .. tostring(firedCount) .. " qua bom!", 2.5)
 end
 
--- 3. Ngam ban 🌀: Bat/tat che do ngam va chon diem muc tieu
 local function toggleNgamBan()
 	State.AimLockActive = not State.AimLockActive
 	if State.AimLockActive then
@@ -250,7 +244,6 @@ local function toggleNgamBan()
 	end
 end
 
--- 4. Dieu khien bom 🤖: Bat/tat tu dong quet & dieu khien bom xung quanh
 local function toggleDieuKhienBom()
 	State.ControlBombActive = not State.ControlBombActive
 	if State.ControlBombActive then
@@ -260,7 +253,6 @@ local function toggleDieuKhienBom()
 	end
 end
 
--- 5. Phao quy dao ☠️: Can >= 3 qua; nem ra vi tri chon, toa vong tron (N-1 qua xung quanh, 1 qua roi giua)
 local function actionPhaoQuyDao()
 	local validEntries = {}
 	for _, entry in ipairs(Bombs) do
@@ -276,7 +268,7 @@ local function actionPhaoQuyDao()
 
 	local centerTarget = getCurrentTargetPoint()
 	local total = #validEntries
-	local ringCount = total - 1 -- Vd 6 qua -> 5 qua toa vong tron, 1 qua roi giua
+	local ringCount = total - 1
 
 	for idx, entry in ipairs(validEntries) do
 		entry.headOrbit = false
@@ -291,7 +283,6 @@ local function actionPhaoQuyDao()
 			)
 			entry.targetPos = ringPos
 		else
-			-- Qua cuoi cung roi thang vao giua tam
 			entry.targetPos = centerTarget + Vector3.new(0, CONFIG.OrbitalDropHeight, 0)
 		end
 	end
@@ -322,6 +313,7 @@ local function addCorner(instance, radius)
 	return c
 end
 
+-- Nut logo bom co dinh o 1 vi tri de mo/dong menu
 local LogoButton = Instance.new("TextButton")
 LogoButton.Name = "NoxassLogoButton"
 LogoButton.Size = UDim2.new(0, CONFIG.LogoSize, 0, CONFIG.LogoSize)
@@ -331,7 +323,7 @@ LogoButton.Text = "💣"
 LogoButton.TextSize = 22
 LogoButton.Font = Enum.Font.GothamBold
 LogoButton.TextColor3 = CONFIG.Theme.TextMain
-LogoButton.AutoButtonColor = false
+LogoButton.AutoButtonColor = true
 LogoButton.Parent = ScreenGui
 addCorner(LogoButton, CONFIG.LogoSize / 2)
 addStroke(LogoButton, 2, true)
@@ -475,52 +467,16 @@ makeButton(3, "Ngắm bắn 🌀", true, function() return State.AimLockActive e
 makeButton(4, "Điều khiển bom 🤖", true, function() return State.ControlBombActive end, toggleDieuKhienBom)
 makeButton(5, "Pháo quỹ đạo ☠️", false, nil, actionPhaoQuyDao)
 
--- KEO THA LOGO
-local function makeDraggable(handle, target, onTap)
-	local dragging = false
-	local startMouse = Vector2.zero
-	local startPos = UDim2.new()
-	local moved = false
-
-	handle.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType.Touch == Enum.UserInputType.Touch then
-			dragging = true
-			moved = false
-			startMouse = Vector2.new(input.Position.X, input.Position.Y)
-			startPos = target.Position
-		end
-	end)
-
-	trackConnection(RunService.RenderStepped:Connect(function()
-		if not dragging then return end
-		local cur = UserInputService:GetMouseLocation()
-		local delta = cur - startMouse
-		if delta.Magnitude > 6 then
-			moved = true
-		end
-		target.Position = UDim2.new(
-			startPos.X.Scale,
-			startPos.X.Offset + delta.X,
-			startPos.Y.Scale,
-			startPos.Y.Offset + delta.Y
-		)
-	end))
-
-	handle.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType.Touch == Enum.UserInputType.Touch then
-			if dragging then
-				dragging = false
-				if not moved and onTap then
-					onTap()
-				end
-			end
-		end
-	end)
-end
-
-makeDraggable(LogoButton, LogoButton, function()
+local function toggleMenu()
 	State.MenuOpen = not State.MenuOpen
 	MainFrame.Visible = State.MenuOpen
+end
+
+LogoButton.MouseButton1Click:Connect(toggleMenu)
+LogoButton.Activated:Connect(function()
+	if not MainFrame.Visible and State.MenuOpen then
+		MainFrame.Visible = true
+	end
 end)
 
 CloseBtn.MouseButton1Click:Connect(function()
@@ -528,7 +484,6 @@ CloseBtn.MouseButton1Click:Connect(function()
 	MainFrame.Visible = false
 end)
 
--- Cap nhat diem ngam khi dang bat Ngam ban
 trackConnection(UserInputService.InputBegan:Connect(function(input, gameProcessed)
 	if not State.AimLockActive then return end
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -579,7 +534,6 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 				if entry.phase < 0.85 then
 					moveBombToward(part, entry.targetPos, CONFIG.FireSpeed * 0.85)
 				else
-					-- Roi thang xuong vi tri da chon
 					local dropPos = Vector3.new(entry.targetPos.X, entry.targetPos.Y - 14, entry.targetPos.Z)
 					moveBombToward(part, dropPos, CONFIG.FireSpeed * 0.7)
 					if entry.phase > 2.4 then
