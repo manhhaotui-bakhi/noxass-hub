@@ -14,18 +14,21 @@ end
 -- =================== CAU HINH ===================
 local CONFIG = {
 	LogoSize = 46,
-	OrbitRadius = 6.5,
-	OrbitHeightOffset = 5.2,
-	OrbitSpeed = 4.2,
-	HeadOrbitRadius = 3.2,
-	HeadOrbitHeight = 2.6,
-	HeadOrbitSpeed = 6.5,
-	PullForce = 260,
+	OrbitRadius = 9.5,          -- Rong hon
+	OrbitHeightOffset = 7.2,    -- Cao hon
+	OrbitSpeed = 2.4,           -- Cham lai
+	HeadOrbitRadius = 4.6,      -- Vong quay quanh dau rong hon
+	HeadOrbitHeight = 3.8,      -- Cao hon dinh dau
+	HeadOrbitSpeed = 3.4,       -- Quay quanh dau cham lai
+	PullForce = 240,
 	FireSpeed = 145,
-	GrabRadius = 34,
+	GrabRadius = 36,
 	OrbitalMinBombs = 3,
-	OrbitalRingRadius = 9.5,
-	OrbitalDropHeight = 14,
+	OrbitalRingRadius = 11.5,
+	OrbitalDropHeight = 15,
+	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
+	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
+	DefaultCameraMode = LocalPlayer.CameraMode,
 	Theme = {
 		BgDark = Color3.fromRGB(24, 26, 30),
 		BgCard = Color3.fromRGB(34, 37, 42),
@@ -43,6 +46,7 @@ local State = {
 	MenuOpen = false,
 	AimLockActive = false,
 	ControlBombActive = false,
+	UnlockCamActive = false,
 	AimPoint = nil,
 }
 
@@ -186,14 +190,28 @@ local function moveBombToward(part, targetPos, speedOverride)
 	local diff = targetPos - part.Position
 	local dist = diff.Magnitude
 	if dist > 0.05 then
-		local speed = speedOverride or math.clamp(dist * 14, 24, CONFIG.PullForce)
+		local speed = speedOverride or math.clamp(dist * 12, 20, CONFIG.PullForce)
 		pcall(function()
 			part.AssemblyLinearVelocity = diff.Unit * speed
 		end)
 	end
 end
 
--- =================== 5 CHUC NANG CHINH ===================
+local function applyCameraUnlock(enabled)
+	pcall(function()
+		if enabled then
+			LocalPlayer.CameraMode = Enum.CameraMode.Classic
+			LocalPlayer.CameraMinZoomDistance = 0.5
+			LocalPlayer.CameraMaxZoomDistance = math.max(CONFIG.DefaultMaxZoom or 128, 128)
+		else
+			LocalPlayer.CameraMode = CONFIG.DefaultCameraMode or Enum.CameraMode.Classic
+			LocalPlayer.CameraMinZoomDistance = CONFIG.DefaultMinZoom or 0.5
+			LocalPlayer.CameraMaxZoomDistance = CONFIG.DefaultMaxZoom or 128
+		end
+	end)
+end
+
+-- =================== 5 CHUC NANG + UNLOCK CAM ===================
 
 local function actionNapBom()
 	local char, root, head = getCharacterParts()
@@ -211,7 +229,7 @@ local function actionNapBom()
 		entry.headOrbit = true
 		entry.mode = "orbit"
 		entry.targetPos = nil
-		notify("noxass hub v1.1", "👍 Da nap bom bay len quay quanh dau!", 2.5)
+		notify("noxass hub v1.1", "👍 Da nap bom quay rong, cao & cham quanh dau!", 2.5)
 	end
 end
 
@@ -253,6 +271,16 @@ local function toggleDieuKhienBom()
 	end
 end
 
+local function toggleUnlockCam()
+	State.UnlockCamActive = not State.UnlockCamActive
+	applyCameraUnlock(State.UnlockCamActive)
+	if State.UnlockCamActive then
+		notify("noxass hub v1.1", "📷 Da bat Unlock cam (goc nhin thu 3).", 2.5)
+	else
+		notify("noxass hub v1.1", "📷 Da tat Unlock cam.", 2.5)
+	end
+end
+
 local function actionPhaoQuyDao()
 	local validEntries = {}
 	for _, entry in ipairs(Bombs) do
@@ -278,7 +306,7 @@ local function actionPhaoQuyDao()
 			local angle = ((idx - 1) / math.max(ringCount, 1)) * (math.pi * 2)
 			local ringPos = centerTarget + Vector3.new(
 				math.cos(angle) * CONFIG.OrbitalRingRadius,
-				2.5,
+				2.8,
 				math.sin(angle) * CONFIG.OrbitalRingRadius
 			)
 			entry.targetPos = ringPos
@@ -313,11 +341,10 @@ local function addCorner(instance, radius)
 	return c
 end
 
--- Nut logo bom co dinh o 1 vi tri de mo/dong menu
 local LogoButton = Instance.new("TextButton")
 LogoButton.Name = "NoxassLogoButton"
 LogoButton.Size = UDim2.new(0, CONFIG.LogoSize, 0, CONFIG.LogoSize)
-LogoButton.Position = UDim2.new(0, 20, 0.40, 0)
+LogoButton.Position = UDim2.new(0, 20, 0.34, 0)
 LogoButton.BackgroundColor3 = CONFIG.Theme.BgCard
 LogoButton.Text = "💣"
 LogoButton.TextSize = 22
@@ -328,10 +355,11 @@ LogoButton.Parent = ScreenGui
 addCorner(LogoButton, CONFIG.LogoSize / 2)
 addStroke(LogoButton, 2, true)
 
+-- Menu xich len tren cao hon
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainMenuFrame"
-MainFrame.Size = UDim2.new(0, 248, 0, 286)
-MainFrame.Position = UDim2.new(0, 76, 0.28, 0)
+MainFrame.Size = UDim2.new(0, 248, 0, 326)
+MainFrame.Position = UDim2.new(0, 76, 0.14, 0)
 MainFrame.BackgroundColor3 = CONFIG.Theme.BgDark
 MainFrame.Visible = false
 MainFrame.Active = true
@@ -466,6 +494,7 @@ makeButton(2, "Nạp bom 👍", false, nil, actionNapBom)
 makeButton(3, "Ngắm bắn 🌀", true, function() return State.AimLockActive end, toggleNgamBan)
 makeButton(4, "Điều khiển bom 🤖", true, function() return State.ControlBombActive end, toggleDieuKhienBom)
 makeButton(5, "Pháo quỹ đạo ☠️", false, nil, actionPhaoQuyDao)
+makeButton(6, "Unlock cam 📷", true, function() return State.UnlockCamActive end, toggleUnlockCam)
 
 local function toggleMenu()
 	State.MenuOpen = not State.MenuOpen
@@ -534,7 +563,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 				if entry.phase < 0.85 then
 					moveBombToward(part, entry.targetPos, CONFIG.FireSpeed * 0.85)
 				else
-					local dropPos = Vector3.new(entry.targetPos.X, entry.targetPos.Y - 14, entry.targetPos.Z)
+					local dropPos = Vector3.new(entry.targetPos.X, entry.targetPos.Y - 15, entry.targetPos.Z)
 					moveBombToward(part, dropPos, CONFIG.FireSpeed * 0.7)
 					if entry.phase > 2.4 then
 						entry.mode = "orbit"
@@ -567,6 +596,11 @@ end))
 trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	Bombs = {}
 	State.AimPoint = nil
+	if State.UnlockCamActive then
+		task.delay(0.2, function()
+			applyCameraUnlock(true)
+		end)
+	end
 end))
 
-notify("noxass hub v1.1", "Da tai xong 5 chuc nang! Viền xam & xam nhat san sang.", 3.5)
+notify("noxass hub v1.1", "Da cap nhat vong quay rong/cao/cham, menu cao hon & Unlock cam!", 3.5)
