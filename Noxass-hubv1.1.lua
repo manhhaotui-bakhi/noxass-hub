@@ -12,22 +12,23 @@ if CoreGui:FindFirstChild("NoxassHubGui") then
 end
 
 -- =================== CAU HINH ===================
--- Base cu: OrbitRadius = 9.5, OrbitHeightOffset = 7.2, OrbitSpeed = 2.4
--- Base cu: HeadOrbitRadius = 4.6, HeadOrbitHeight = 3.8, HeadOrbitSpeed = 3.4
+-- Muc truoc: OrbitRadius = 19.0, OrbitHeightOffset = 9.36, OrbitSpeed = 0.6
+-- Muc truoc: HeadOrbitRadius = 9.2, HeadOrbitHeight = 4.94, HeadOrbitSpeed = 0.85
 local CONFIG = {
 	LogoSize = 46,
-	OrbitRadius = 9.5 * 2,           -- Rong gap 2 lan (19.0)
-	OrbitHeightOffset = 7.2 * 1.3,   -- Cao gap 1.3 lan (9.36)
-	OrbitSpeed = 2.4 / 4,            -- Cham gap 4 lan (0.6)
-	HeadOrbitRadius = 4.6 * 2,       -- Rong gap 2 lan (9.2)
-	HeadOrbitHeight = 3.8 * 1.3,     -- Cao gap 1.3 lan (4.94)
-	HeadOrbitSpeed = 3.4 / 4,        -- Cham gap 4 lan (0.85)
-	PullForce = 180,
-	SniperSpeed = 340,               -- Toc do sieu nhanh cho 1 qua ngam ban
+	OrbitRadius = 19.0 * 3,          -- Rong them 3 lan nua (57.0)
+	OrbitHeightOffset = 9.36 * 2,    -- Cao them 2 lan nua (18.72)
+	OrbitSpeed = 0.6 / 20,           -- Cham them 20 lan nua (0.03)
+	HeadOrbitRadius = 9.2 * 3,       -- Rong them 3 lan nua (27.6)
+	HeadOrbitHeight = 4.94 * 2,      -- Cao them 2 lan nua (9.88)
+	HeadOrbitSpeed = 0.85 / 20,      -- Cham them 20 lan nua (0.0425)
+	AvoidRadius = 7.5,               -- Ban kinh ne qua bom moi & ne nhau
+	AvoidPushSpeed = 28,             -- Luc day ne de khong va cham no som
+	SniperSpeed = 340,
 	FireSpeed = 165,
 	OrbitalMinBombs = 3,
-	OrbitalRingRadius = 12.5,
-	OrbitalDropHeight = 16,
+	OrbitalRingRadius = 22.0,
+	OrbitalDropHeight = 20.0,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -50,6 +51,7 @@ local State = {
 	UnlockCamActive = false,
 }
 
+-- Moi phan tu: { part = BasePart, headOrbit = bool, headAngle = number, mode = "orbit"|"sniper"|"launch"|"orbital", targetPos = Vector3|nil, phase = number, dodgeTimer = number, dodgeDir = Vector3 }
 local Bombs = {}
 local OrbitAngle = 0
 local ActiveConnections = {}
@@ -106,6 +108,26 @@ local function getBombEntry(part)
 	return nil
 end
 
+-- Khi them qua bom moi, cac qua cu se ne qua moi ra de tranh va nhau va no
+local function triggerDodgeFromNewBomb(newPart, newEntry)
+	if not newPart or not newPart.Parent then return end
+	local newPos = newPart.Position
+	for idx, entry in ipairs(Bombs) do
+		if entry ~= newEntry and entry.part and entry.part.Parent and not entry.part.Anchored then
+			-- Day lech goc quay de cac qua tu gian cach nhau
+			entry.headAngle = (entry.headAngle + 0.55) % (math.pi * 2)
+
+			local delta = entry.part.Position - newPos
+			local dist = delta.Magnitude
+			if dist < CONFIG.AvoidRadius * 1.6 then
+				local pushDir = dist > 0.05 and delta.Unit or Vector3.new(math.cos(idx), 0.35, math.sin(idx)).Unit
+				entry.dodgeTimer = 0.65
+				entry.dodgeDir = Vector3.new(pushDir.X, math.max(pushDir.Y, 0.25), pushDir.Z).Unit
+			end
+		end
+	end
+end
+
 local function addBomb(part, headOrbit)
 	if not part or not part.Parent or part.Anchored then return nil end
 	local existing = getBombEntry(part)
@@ -119,12 +141,15 @@ local function addBomb(part, headOrbit)
 	local entry = {
 		part = part,
 		headOrbit = headOrbit and true or false,
-		headAngle = (#Bombs + 1) * 1.15,
+		headAngle = (#Bombs + 1) * 1.45,
 		mode = "orbit",
 		targetPos = nil,
 		phase = 0,
+		dodgeTimer = 0,
+		dodgeDir = Vector3.zero,
 	}
 	table.insert(Bombs, entry)
+	triggerDodgeFromNewBomb(part, entry)
 	return entry
 end
 
@@ -146,7 +171,7 @@ local function findGrabbedOrNearbyBomb()
 	end
 
 	local bestPart = nil
-	local bestDist = 26
+	local bestDist = 28
 	for _, obj in ipairs(Workspace:GetDescendants()) do
 		if isBombInstance(obj) then
 			local d = (obj.Position - anchor).Magnitude
@@ -183,16 +208,32 @@ local function getCrosshairTargetPoint()
 	return Vector3.zero
 end
 
-local function moveBombToward(part, targetPos, speedOverride)
+-- Giu bom nam ngay, muot, it giat va cong them luc ne tranh va cham
+local function moveBombSmooth(part, targetPos, maxSpeed, dodgeVec)
 	if not part or not part.Parent or part.Anchored then return end
-	local diff = targetPos - part.Position
-	local dist = diff.Magnitude
-	if dist > 0.05 then
-		local speed = speedOverride or math.clamp(dist * 10, 16, CONFIG.PullForce)
-		pcall(function()
-			part.AssemblyLinearVelocity = diff.Unit * speed
-		end)
+	local toTarget = targetPos - part.Position
+	local dist = toTarget.Magnitude
+
+	local desiredVel = Vector3.zero
+	if dist > 0.08 then
+		-- Giam dao dong khi gan diem dich de bom nam im/luot muot, khong giat giat
+		local dampSpeed = math.clamp(dist * 5.5, 4, maxSpeed)
+		if dist < 0.65 then
+			dampSpeed = dist * 4.5
+		end
+		desiredVel = toTarget.Unit * dampSpeed
 	end
+
+	if dodgeVec and dodgeVec.Magnitude > 0.01 then
+		desiredVel = desiredVel + (dodgeVec.Unit * CONFIG.AvoidPushSpeed)
+	end
+
+	pcall(function()
+		local curVel = part.AssemblyLinearVelocity
+		-- Noi suy van toc muot de khong bi giat tung khuc
+		part.AssemblyLinearVelocity = curVel:Lerp(desiredVel, 0.35)
+		part.AssemblyAngularVelocity = part.AssemblyAngularVelocity:Lerp(Vector3.zero, 0.35)
+	end)
 end
 
 local function applyCameraState()
@@ -230,7 +271,7 @@ local function actionNapBom()
 		entry.headOrbit = true
 		entry.mode = "orbit"
 		entry.targetPos = nil
-		notify("noxass hub v1.1", "👍 Da nap bom (cham x4, cao x1.3, rong x2)!", 2.5)
+		notify("noxass hub v1.1", "👍 Da nap bom! Cac qua cu tu ne tranh.", 2.5)
 	end
 end
 
@@ -355,7 +396,7 @@ local function actionPhaoQuyDao()
 			local angle = ((idx - 1) / math.max(ringCount, 1)) * (math.pi * 2)
 			local ringPos = centerTarget + Vector3.new(
 				math.cos(angle) * CONFIG.OrbitalRingRadius,
-				3.0,
+				4.0,
 				math.sin(angle) * CONFIG.OrbitalRingRadius
 			)
 			entry.targetPos = ringPos
@@ -606,19 +647,40 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		if not part or not part.Parent or part.Anchored then
 			table.remove(Bombs, i)
 		else
+			-- Tinh luc ne tranh cac qua bom khac (dac biet khi co qua moi them vao)
+			local avoidVec = Vector3.zero
+			if entry.dodgeTimer and entry.dodgeTimer > 0 then
+				entry.dodgeTimer = math.max(0, entry.dodgeTimer - dt)
+				avoidVec = avoidVec + (entry.dodgeDir * 1.1)
+			end
+			for j = 1, total do
+				if i ~= j then
+					local other = Bombs[j]
+					if other and other.part and other.part.Parent and not other.part.Anchored then
+						local diff = part.Position - other.part.Position
+						local d = diff.Magnitude
+						if d < CONFIG.AvoidRadius then
+							local push = d > 0.05 and diff.Unit or Vector3.new(math.cos(i - j), 0.2, math.sin(i - j)).Unit
+							local weight = (CONFIG.AvoidRadius - d) / CONFIG.AvoidRadius
+							avoidVec = avoidVec + (push * (weight * 1.4))
+						end
+					end
+				end
+			end
+
 			if entry.mode == "launch" and entry.targetPos then
-				moveBombToward(part, entry.targetPos, CONFIG.FireSpeed)
-				if (part.Position - entry.targetPos).Magnitude < 2.2 then
+				moveBombSmooth(part, entry.targetPos, CONFIG.FireSpeed, Vector3.zero)
+				if (part.Position - entry.targetPos).Magnitude < 2.5 then
 					entry.mode = "orbit"
 					entry.targetPos = nil
 				end
 			elseif entry.mode == "orbital" and entry.targetPos then
 				entry.phase += dt
 				if entry.phase < 0.85 then
-					moveBombToward(part, entry.targetPos, CONFIG.FireSpeed * 0.85)
+					moveBombSmooth(part, entry.targetPos, CONFIG.FireSpeed * 0.85, avoidVec)
 				else
-					local dropPos = Vector3.new(entry.targetPos.X, entry.targetPos.Y - 16, entry.targetPos.Z)
-					moveBombToward(part, dropPos, CONFIG.FireSpeed * 0.7)
+					local dropPos = Vector3.new(entry.targetPos.X, entry.targetPos.Y - 20, entry.targetPos.Z)
+					moveBombSmooth(part, dropPos, CONFIG.FireSpeed * 0.7, Vector3.zero)
 					if entry.phase > 2.4 then
 						entry.mode = "orbit"
 						entry.targetPos = nil
@@ -632,7 +694,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 					CONFIG.HeadOrbitHeight,
 					math.sin(entry.headAngle) * CONFIG.HeadOrbitRadius
 				)
-				moveBombToward(part, p, CONFIG.PullForce)
+				moveBombSmooth(part, p, 45, avoidVec)
 			else
 				local slice = (math.pi * 2) / math.max(total, 1)
 				local ang = OrbitAngle + slice * i
@@ -641,7 +703,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 					CONFIG.OrbitHeightOffset,
 					math.sin(ang) * CONFIG.OrbitRadius
 				)
-				moveBombToward(part, p, CONFIG.PullForce)
+				moveBombSmooth(part, p, 45, avoidVec)
 			end
 		end
 	end
@@ -658,4 +720,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	end
 end))
 
-notify("noxass hub v1.1", "San sang! Cham nut bom ben trai de mo menu.", 3.5)
+notify("noxass hub v1.1", "Da cap nhat rong x3, cao x2, cham x20, ne bom & nam ngay!", 3.5)
