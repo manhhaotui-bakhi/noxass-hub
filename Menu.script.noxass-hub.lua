@@ -2,12 +2,15 @@ local Players = game:GetService("Players")
 local CoreGui = game:GetService("CoreGui")
 local StarterGui = game:GetService("StarterGui")
 local VirtualInputManager = game:GetService("VirtualInputManager")
-local UserInputService = game:GetService("UserInputService")
 
 local LocalPlayer = Players.LocalPlayer
 
+local RAW_BASE = "https://raw.githubusercontent.com/manhhaotui-bakhi/noxass-hub/main/"
+
 for _, name in ipairs({
 	"NoxassScriptHubMenuGui",
+	"NoxassReopenMenuGui",
+	"PixelBladeStandaloneFishGui",
 	"PixelBladeAutoFishGui",
 	"NoxassHubGui",
 	"NoxassBombEspFolder"
@@ -17,163 +20,6 @@ for _, name in ipairs({
 		pcall(function() old:Destroy() end)
 	end
 end
-
--- =================== DANH SACH MAP DA CO SCRIPT ===================
--- Co the them PlaceId rieng cua tung game vao bang PlaceIds neu can kiem tra dung map
-local MAP_SCRIPTS = {
-	{
-		Id = "PixelBlade",
-		Title = "Pixel Blade",
-		Badge = "Auto Câu Cá",
-		PlaceIds = {}, -- De trong neu muon cho phep chay khi dang o map hoac test nhanh
-		Launch = function()
-			local CONFIG = {
-				LoopInterval = 0.08,
-				CastCooldown = 1.2,
-				MinigameTapCooldown = 0.22,
-			}
-
-			local AutoFishEnabled = true
-			local lastCastTime = 0
-			local lastTapTime = 0
-
-			local function tapScreenPos(x, y)
-				if not VirtualInputManager then return end
-				pcall(function()
-					VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
-					task.wait(0.03)
-					VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
-				end)
-			end
-
-			local function findAutoFishGuiButton()
-				local containers = { LocalPlayer:FindFirstChild("PlayerGui"), CoreGui }
-				for _, root in ipairs(containers) do
-					if root then
-						for _, desc in ipairs(root:GetDescendants()) do
-							if desc:IsA("GuiButton") and desc.Visible then
-								local txt = string.lower(desc.Text or "")
-								local nm = string.lower(desc.Name or "")
-								if string.find(txt, "tự động câu") or string.find(txt, "auto fish") or string.find(nm, "autofish") or string.find(nm, "auto_fish") then
-									return desc
-								end
-							end
-						end
-					end
-				end
-				return nil
-			end
-
-			local function clickGuiButton(btn)
-				if not btn or not btn:IsA("GuiButton") or not btn.Visible then return false end
-				local ok = pcall(function()
-					if firesignal then
-						firesignal(btn.MouseButton1Click)
-						firesignal(btn.Activated)
-					else
-						local pos = btn.AbsolutePosition + (btn.AbsoluteSize * 0.5)
-						tapScreenPos(pos.X, pos.Y)
-					end
-				end)
-				return ok
-			end
-
-			local function hasActiveFishingMinigame()
-				local containers = { LocalPlayer:FindFirstChild("PlayerGui"), CoreGui }
-				for _, root in ipairs(containers) do
-					if root then
-						for _, desc in ipairs(root:GetDescendants()) do
-							if desc:IsA("TextLabel") and desc.Visible then
-								local t = string.lower(desc.Text or "")
-								if string.find(t, "mồi nhử") or string.find(t, "hoàn hảo") or string.find(t, "tốt") or string.find(t, "tệ") or string.find(t, "2x") then
-									return true
-								end
-							end
-						end
-					end
-				end
-				return false
-			end
-
-			local fishGui = Instance.new("ScreenGui")
-			fishGui.Name = "PixelBladeAutoFishGui"
-			fishGui.ResetOnSpawn = false
-			fishGui.Parent = CoreGui
-
-			local toggleBtn = Instance.new("TextButton")
-			toggleBtn.Size = UDim2.new(0, 150, 0, 38)
-			toggleBtn.Position = UDim2.new(0.03, 0, 0.22, 0)
-			toggleBtn.BackgroundColor3 = Color3.fromRGB(45, 130, 90)
-			toggleBtn.TextColor3 = Color3.fromRGB(240, 244, 248)
-			toggleBtn.Font = Enum.Font.GothamBold
-			toggleBtn.TextSize = 13
-			toggleBtn.Text = "🎣 Auto Câu: ON"
-			toggleBtn.Parent = fishGui
-
-			local corner = Instance.new("UICorner")
-			corner.CornerRadius = UDim.new(0, 10)
-			corner.Parent = toggleBtn
-
-			toggleBtn.MouseButton1Click:Connect(function()
-				AutoFishEnabled = not AutoFishEnabled
-				if AutoFishEnabled then
-					toggleBtn.Text = "🎣 Auto Câu: ON"
-					toggleBtn.BackgroundColor3 = Color3.fromRGB(45, 130, 90)
-				else
-					toggleBtn.Text = "🎣 Auto Câu: OFF"
-					toggleBtn.BackgroundColor3 = Color3.fromRGB(35, 38, 45)
-				end
-			end)
-
-			task.spawn(function()
-				while fishGui.Parent do
-					task.wait(CONFIG.LoopInterval)
-					if AutoFishEnabled then
-						local now = os.clock()
-						local autoBtn = findAutoFishGuiButton()
-						if autoBtn and (now - lastCastTime) >= CONFIG.CastCooldown then
-							lastCastTime = now
-							clickGuiButton(autoBtn)
-						end
-
-						if hasActiveFishingMinigame() and (now - lastTapTime) >= CONFIG.MinigameTapCooldown then
-							lastTapTime = now
-							local cam = workspace.CurrentCamera
-							local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
-							tapScreenPos(vp.X * 0.72, vp.Y * 0.65)
-						end
-					end
-				end
-			end)
-		end
-	},
-	{
-		Id = "FlingThingsAndPeople",
-		Title = "Fling Things and People",
-		Badge = "Noxass Hub v1",
-		PlaceIds = {},
-		Launch = function()
-			local hubGui = Instance.new("ScreenGui")
-			hubGui.Name = "NoxassHubGui"
-			hubGui.ResetOnSpawn = false
-			hubGui.Parent = CoreGui
-
-			local btn = Instance.new("TextButton")
-			btn.Size = UDim2.new(0, 165, 0, 38)
-			btn.Position = UDim2.new(0.03, 0, 0.28, 0)
-			btn.BackgroundColor3 = Color3.fromRGB(34, 37, 42)
-			btn.TextColor3 = Color3.fromRGB(238, 241, 245)
-			btn.Font = Enum.Font.GothamBold
-			btn.TextSize = 13
-			btn.Text = "🔪 noxass hub v1 Ready"
-			btn.Parent = hubGui
-
-			local c = Instance.new("UICorner")
-			c.CornerRadius = UDim.new(0, 10)
-			c.Parent = btn
-		end
-	}
-}
 
 local function notify(text)
 	pcall(function()
@@ -185,14 +31,173 @@ local function notify(text)
 	end)
 end
 
-local function isInTargetGame(item)
-	if not item.PlaceIds or #item.PlaceIds == 0 then
-		return true
+-- =================== FALLBACK AUTO CAU CA (PIXEL BLADE) ===================
+local function runPixelBladeAutoFishFallback()
+	local CONFIG = {
+		LoopDelay = 0.08,
+		CastCooldown = 1.35,
+		TapCooldown = 0.24,
+		TapXRatio = 0.72,
+		TapYRatio = 0.65,
+	}
+
+	local Enabled = true
+	local lastCast = 0
+	local lastTap = 0
+
+	local function tapAt(x, y)
+		if not VirtualInputManager then return end
+		pcall(function()
+			VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
+			task.wait(0.03)
+			VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
+		end)
 	end
-	for _, pid in ipairs(item.PlaceIds) do
-		if game.PlaceId == pid then
-			return true
+
+	local function findAutoFishBtn()
+		local roots = { LocalPlayer:FindFirstChild("PlayerGui"), CoreGui }
+		for _, root in ipairs(roots) do
+			if root then
+				for _, obj in ipairs(root:GetDescendants()) do
+					if obj:IsA("GuiButton") and obj.Visible then
+						local txt = string.lower(obj.Text or "")
+						local nm = string.lower(obj.Name or "")
+						if string.find(txt, "tự động câu") or string.find(txt, "auto fish")
+							or string.find(nm, "autofish") or string.find(nm, "auto_fish") then
+							return obj
+						end
+					end
+				end
+			end
 		end
+		return nil
+	end
+
+	local function pressBtn(btn)
+		if not btn or not btn:IsA("GuiButton") or not btn.Visible then return false end
+		return pcall(function()
+			if firesignal then
+				firesignal(btn.MouseButton1Click)
+				firesignal(btn.Activated)
+			else
+				local c = btn.AbsolutePosition + (btn.AbsoluteSize * 0.5)
+				tapAt(c.X, c.Y)
+			end
+		end)
+	end
+
+	local function isMinigameActive()
+		local roots = { LocalPlayer:FindFirstChild("PlayerGui"), CoreGui }
+		for _, root in ipairs(roots) do
+			if root then
+				for _, obj in ipairs(root:GetDescendants()) do
+					if obj:IsA("TextLabel") and obj.Visible then
+						local t = string.lower(obj.Text or "")
+						if string.find(t, "mồi nhử") or string.find(t, "hoàn hảo")
+							or string.find(t, "tốt") or string.find(t, "tệ") or string.find(t, "2x") then
+							return true
+						end
+					end
+				end
+			end
+		end
+		return false
+	end
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "PixelBladeStandaloneFishGui"
+	gui.ResetOnSpawn = false
+	gui.Parent = CoreGui
+
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(0, 165, 0, 40)
+	btn.Position = UDim2.new(0.03, 0, 0.22, 0)
+	btn.BackgroundColor3 = Color3.fromRGB(45, 130, 90)
+	btn.TextColor3 = Color3.fromRGB(240, 244, 248)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 13
+	btn.Text = "🎣 Câu Cá Pixel Blade: ON"
+	btn.Parent = gui
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+
+	btn.MouseButton1Click:Connect(function()
+		Enabled = not Enabled
+		if Enabled then
+			btn.Text = "🎣 Câu Cá Pixel Blade: ON"
+			btn.BackgroundColor3 = Color3.fromRGB(45, 130, 90)
+		else
+			btn.Text = "🎣 Câu Cá Pixel Blade: OFF"
+			btn.BackgroundColor3 = Color3.fromRGB(36, 40, 48)
+		end
+	end)
+
+	task.spawn(function()
+		while gui.Parent do
+			task.wait(CONFIG.LoopDelay)
+			if Enabled then
+				local now = os.clock()
+				local autoBtn = findAutoFishBtn()
+				if autoBtn and (now - lastCast) >= CONFIG.CastCooldown then
+					lastCast = now
+					pressBtn(autoBtn)
+				end
+
+				if isMinigameActive() and (now - lastTap) >= CONFIG.TapCooldown then
+					lastTap = now
+					local cam = workspace.CurrentCamera
+					local vp = cam and cam.ViewportSize or Vector2.new(1280, 720)
+					tapAt(vp.X * CONFIG.TapXRatio, vp.Y * CONFIG.TapYRatio)
+				end
+			end
+		end
+	end)
+end
+
+local function loadRemoteOrFallback(fileName, fallbackFn)
+	local ok, src = pcall(function()
+		return game:HttpGet(RAW_BASE .. fileName)
+	end)
+	if ok and type(src) == "string" and #src > 10 then
+		local chunk, loadErr = loadstring(src)
+		if chunk then
+			local runOk, runErr = pcall(chunk)
+			if runOk then return end
+			warn("Lỗi chạy script " .. fileName .. ": " .. tostring(runErr))
+		else
+			warn("Lỗi biên dịch script " .. fileName .. ": " .. tostring(loadErr))
+		end
+	end
+	if fallbackFn then
+		pcall(fallbackFn)
+	end
+end
+
+-- =================== DANH SACH MAP DA CO SCRIPT ===================
+local MAP_SCRIPTS = {
+	{
+		Id = "PixelBlade",
+		Title = "Pixel Blade",
+		Badge = "Auto Câu Cá",
+		PlaceIds = {},
+		Launch = function()
+			loadRemoteOrFallback("Pixel.blade.noxass-hub.lua", runPixelBladeAutoFishFallback)
+		end
+	},
+	{
+		Id = "FlingThingsAndPeople",
+		Title = "Fling Things and People",
+		Badge = "Noxass Hub v1.1",
+		PlaceIds = {},
+		Launch = function()
+			loadRemoteOrFallback("Noxass-hubv1.1.lua", nil)
+		end
+	}
+}
+
+local function isInTargetGame(item)
+	if not item.PlaceIds or #item.PlaceIds == 0 then return true end
+	for _, pid in ipairs(item.PlaceIds) do
+		if game.PlaceId == pid then return true end
 	end
 	return false
 end
@@ -205,32 +210,20 @@ HubScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 HubScreenGui.Parent = CoreGui
 
 local MainPanel = Instance.new("Frame")
-MainPanel.Name = "MainPanel"
-MainPanel.Size = UDim2.new(0, 260, 0, 230)
-MainPanel.Position = UDim2.new(0.5, -130, 0.5, -115)
+MainPanel.Size = UDim2.new(0, 265, 0, 225)
+MainPanel.Position = UDim2.new(0.5, -132, 0.5, -112)
 MainPanel.BackgroundColor3 = Color3.fromRGB(24, 26, 30)
 MainPanel.BorderSizePixel = 0
 MainPanel.Active = true
 MainPanel.Parent = HubScreenGui
-
-local panelCorner = Instance.new("UICorner")
-panelCorner.CornerRadius = UDim.new(0, 14)
-panelCorner.Parent = MainPanel
-
-local panelStroke = Instance.new("UIStroke")
-panelStroke.Color = Color3.fromRGB(168, 173, 181)
-panelStroke.Thickness = 1.5
-panelStroke.Parent = MainPanel
+Instance.new("UICorner", MainPanel).CornerRadius = UDim.new(0, 14)
 
 local TopBar = Instance.new("Frame")
 TopBar.Size = UDim2.new(1, 0, 0, 42)
 TopBar.BackgroundColor3 = Color3.fromRGB(34, 37, 42)
 TopBar.BorderSizePixel = 0
 TopBar.Parent = MainPanel
-
-local topCorner = Instance.new("UICorner")
-topCorner.CornerRadius = UDim.new(0, 14)
-topCorner.Parent = TopBar
+Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 14)
 
 local TitleLbl = Instance.new("TextLabel")
 TitleLbl.Size = UDim2.new(1, -46, 1, 0)
@@ -252,10 +245,7 @@ CloseMenuBtn.TextColor3 = Color3.fromRGB(238, 241, 245)
 CloseMenuBtn.Font = Enum.Font.GothamBold
 CloseMenuBtn.TextSize = 13
 CloseMenuBtn.Parent = TopBar
-
-local closeCorner = Instance.new("UICorner")
-closeCorner.CornerRadius = UDim.new(0, 8)
-closeCorner.Parent = CloseMenuBtn
+Instance.new("UICorner", CloseMenuBtn).CornerRadius = UDim.new(0, 8)
 
 local ListScroll = Instance.new("ScrollingFrame")
 ListScroll.Size = UDim2.new(1, -16, 1, -54)
@@ -271,6 +261,26 @@ local Layout = Instance.new("UIListLayout")
 Layout.Padding = UDim.new(0, 8)
 Layout.SortOrder = Enum.SortOrder.LayoutOrder
 Layout.Parent = ListScroll
+
+local ReopenGui = Instance.new("ScreenGui")
+ReopenGui.Name = "NoxassReopenMenuGui"
+ReopenGui.ResetOnSpawn = false
+ReopenGui.Parent = CoreGui
+
+local ReopenBtn = Instance.new("TextButton")
+ReopenBtn.Size = UDim2.new(0, 84, 0, 30)
+ReopenBtn.Position = UDim2.new(0.03, 0, 0.14, 0)
+ReopenBtn.BackgroundColor3 = Color3.fromRGB(34, 37, 42)
+ReopenBtn.Text = "≡ Menu"
+ReopenBtn.TextColor3 = Color3.fromRGB(238, 241, 245)
+ReopenBtn.Font = Enum.Font.GothamBold
+ReopenBtn.TextSize = 12
+ReopenBtn.Parent = ReopenGui
+Instance.new("UICorner", ReopenBtn).CornerRadius = UDim.new(0, 8)
+
+ReopenBtn.MouseButton1Click:Connect(function()
+	MainPanel.Visible = not MainPanel.Visible
+end)
 
 local pendingScriptItem = nil
 
@@ -293,18 +303,10 @@ for idx, item in ipairs(MAP_SCRIPTS) do
 	rowBtn.BackgroundColor3 = Color3.fromRGB(42, 46, 54)
 	rowBtn.Text = ""
 	rowBtn.Parent = ListScroll
-
-	local rCorner = Instance.new("UICorner")
-	rCorner.CornerRadius = UDim.new(0, 10)
-	rCorner.Parent = rowBtn
-
-	local rStroke = Instance.new("UIStroke")
-	rStroke.Color = Color3.fromRGB(115, 122, 134)
-	rStroke.Thickness = 1.2
-	rStroke.Parent = rowBtn
+	Instance.new("UICorner", rowBtn).CornerRadius = UDim.new(0, 10)
 
 	local nameLbl = Instance.new("TextLabel")
-	nameLbl.Size = UDim2.new(0.62, -10, 1, 0)
+	nameLbl.Size = UDim2.new(0.60, -10, 1, 0)
 	nameLbl.Position = UDim2.new(0, 10, 0, 0)
 	nameLbl.BackgroundTransparency = 1
 	nameLbl.Text = item.Title
@@ -315,8 +317,8 @@ for idx, item in ipairs(MAP_SCRIPTS) do
 	nameLbl.Parent = rowBtn
 
 	local tagLbl = Instance.new("TextLabel")
-	tagLbl.Size = UDim2.new(0.36, -8, 1, 0)
-	tagLbl.Position = UDim2.new(0.63, 0, 0, 0)
+	tagLbl.Size = UDim2.new(0.38, -8, 1, 0)
+	tagLbl.Position = UDim2.new(0.61, 0, 0, 0)
 	tagLbl.BackgroundTransparency = 1
 	tagLbl.Text = item.Badge
 	tagLbl.TextColor3 = Color3.fromRGB(145, 220, 185)
@@ -326,7 +328,6 @@ for idx, item in ipairs(MAP_SCRIPTS) do
 	tagLbl.Parent = rowBtn
 
 	rowBtn.MouseButton1Click:Connect(function()
-		-- Tat menu script tong ngay khi chon
 		MainPanel.Visible = false
 		activateMapScript(item)
 	end)
@@ -336,7 +337,6 @@ CloseMenuBtn.MouseButton1Click:Connect(function()
 	MainPanel.Visible = false
 end)
 
--- Neu dang cho vao dung map thi tu kich hoat khi nhan vat/map san sang
 LocalPlayer.CharacterAdded:Connect(function()
 	if pendingScriptItem and isInTargetGame(pendingScriptItem) then
 		local item = pendingScriptItem
