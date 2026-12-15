@@ -25,7 +25,8 @@ local CONFIG = {
 	HeadOrbitSpeed = 1.85,
 	SelfSafeRadius = 12.0,
 	OrbitSteerWeight = 0.72,
-	-- Tang nhe luc hut quy dao & tang FirePower + xung sat thuong va cham
+	DefaultMaxBombs = 100,
+	BoostedMaxBombs = 1000,
 	PullForce = 380,
 	FirePower = 1800,
 	ImpactDamageBoost = 10,
@@ -34,14 +35,13 @@ local CONFIG = {
 	EspRefreshInterval = 0.85,
 	AvoidRadius = 7.2,
 	AvoidPushSpeed = 18,
-	ObstacleStopHoldTime = 0.28,
 	-- Bom huy diet
-	DestroyerMaxSearchDist = 140,
+	DestroyerMaxSearchDist = 180,
 	DestroyerOrbitRadius = 11.5,
 	DestroyerOrbitSpeed = 5.2,
 	DestroyerConvergeTime = 2.6,
 	DestroyerChaseSpeed = 185,
-	-- Phao quy dao (co lai doan bay len -> gom -> xoay tron -> phong nguoi gan tam ngam)
+	-- Phao quy dao
 	OrbitalMinBombs = 1,
 	OrbitalClimbHeight = 24,
 	OrbitalClimbDuration = 0.75,
@@ -60,16 +60,16 @@ local CONFIG = {
 	PrimalEndOrbitRadius = 1.2,
 	PrimalOrbitAboveSpeed = 6.5,
 	PrimalStrikeSpeed = 1400,
-	-- Tornado (30s, ban kinh 150 stud, khong lag, het 30s tat & hat ra)
+	-- Tornado: xuat hien o tam ngam, 500 stud, xoay loc xoay, het thoi gian tat & hat ra
 	TornadoDuration = 30.0,
-	TornadoRadius = 150.0,
-	TornadoHeightOffset = 14.0,
-	TornadoMaxParts = 45,
-	TornadoSpinSpeed = 7.5,
-	-- Mo do vat (muc tieu gan tam ngam nam xuong/dung im, 500 stud dap len 5s, het 5s hat do & hat vang muc tieu)
-	TombRadius = 500.0,
-	TombDuration = 5.0,
-	TombMaxParts = 65,
+	TornadoRadius = 500.0,
+	TornadoHeight = 26.0,
+	TornadoMaxParts = 120,
+	TornadoSpinSpeed = 8.5,
+	-- Mo do vat: ghim nguoi bi chon xuong dat, 1000 stud lao vao 8s, het 8s hat toan bo ra
+	TombRadius = 1000.0,
+	TombDuration = 8.0,
+	TombMaxParts = 150,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -93,6 +93,7 @@ local State = {
 	EspBombActive = false,
 	UnlockCamActive = false,
 	AntiGrabActive = false,
+	Limit1000Active = false,
 	OrbitalRunning = false,
 	PrimalRunning = false,
 	TornadoRunning = false,
@@ -125,6 +126,7 @@ local PrimalTargetRoot = nil
 
 -- Bien Tornado
 local TornadoTimer = 0
+local TornadoCenterPos = nil
 local TornadoParts = {}
 local TornadoVisualPart = nil
 
@@ -132,8 +134,13 @@ local TornadoVisualPart = nil
 local TombTimer = 0
 local TombTargetPlayer = nil
 local TombTargetRoot = nil
+local TombPinPos = nil
 local TombParts = {}
 local TombSavedHipHeight = nil
+
+-- Bien Anti Grab
+local AntiGrabAnchorPos = nil
+local AntiGrabLastSafePos = nil
 
 local function notify(title, text, duration)
 	pcall(function()
@@ -148,6 +155,10 @@ end
 local function trackConnection(conn)
 	table.insert(ActiveConnections, conn)
 	return conn
+end
+
+local function getMaxBombCap()
+	return State.Limit1000Active and CONFIG.BoostedMaxBombs or CONFIG.DefaultMaxBombs
 end
 
 local function getCharacterParts()
@@ -174,11 +185,28 @@ local function isIgnoredWorldPart(part)
 	local char = LocalPlayer.Character
 	if char and part:IsDescendantOf(char) then return true end
 	if isPlayerCharacterPart(part) then return true end
-	if part.Size.Magnitude > 16 then return true end
+	if part.Size.Magnitude > 18 then return true end
 	return false
 end
 
--- Ho tro bom, dao phay, rocket & lua trai
+local function getCombinedName(obj)
+	local names = {}
+	if obj and obj.Name then table.insert(names, string.lower(obj.Name)) end
+	if obj and obj.Parent and obj.Parent ~= Workspace and obj.Parent.Name then
+		table.insert(names, string.lower(obj.Parent.Name))
+	end
+	return table.concat(names, " ")
+end
+
+local function isKnifeOrCampfire(part)
+	if not part then return false end
+	local s = getCombinedName(part)
+	return string.find(s, "cleaver") or string.find(s, "knife") or string.find(s, "dao")
+		or string.find(s, "campfire") or string.find(s, "bonfire")
+		or string.find(s, "luatrai") or string.find(s, "lua_trai")
+		or part:GetAttribute("IsCampfire") or part:GetAttribute("Campfire")
+end
+
 local function matchesProjectileKeyword(nameStr)
 	if not nameStr then return false end
 	local s = string.lower(nameStr)
@@ -238,6 +266,21 @@ local function applyBoostedProjectileVelocity(part, dirUnit, speed)
 		part.AssemblyLinearVelocity = unitDir * speed
 		part.AssemblyAngularVelocity = unitDir * (speed * 0.45 * CONFIG.ImpactDamageBoost)
 	end)
+end
+
+local function triggerSkillEndReturn(entry)
+	if not entry or not entry.part then return end
+	if isKnifeOrCampfire(entry.part) then
+		entry.mode = "return_orbit"
+		entry.phase = 0
+		entry.aimTargetPart = nil
+		entry.launchDir = nil
+	else
+		entry.mode = "orbit"
+		entry.phase = 0
+		entry.aimTargetPart = nil
+		entry.launchDir = nil
+	end
 end
 
 -- =================== ESP BOM, DAO & LUA TRAI VIEN HONG ===================
@@ -338,8 +381,8 @@ local function getCrosshairAimData()
 		params.FilterDescendantsInstances = { char }
 		params.FilterType = Enum.RaycastFilterType.Exclude
 	end
-	local result = Workspace:Raycast((root and root.Position) or aimOrigin, aimDir * 240, params)
-	local farPoint = result and result.Position or (((root and root.Position) or aimOrigin) + aimDir * 160)
+	local result = Workspace:Raycast((root and root.Position) or aimOrigin, aimDir * 500, params)
+	local farPoint = result and result.Position or (((root and root.Position) or aimOrigin) + aimDir * 120)
 	return farPoint, aimDir, centerScreen, aimOrigin
 end
 
@@ -456,7 +499,8 @@ local function addBomb(part, headOrbit, bypassCap)
 		end
 		return existing
 	end
-	if not bypassCap and #Bombs >= 100 then return nil end
+	local cap = getMaxBombCap()
+	if not bypassCap and #Bombs >= cap then return nil end
 	local entry = {
 		part = part,
 		headOrbit = headOrbit and true or false,
@@ -567,6 +611,7 @@ end
 local function cleanupTornado()
 	State.TornadoRunning = false
 	TornadoTimer = 0
+	TornadoCenterPos = nil
 	TornadoParts = {}
 	if TornadoVisualPart then
 		pcall(function() TornadoVisualPart:Destroy() end)
@@ -581,6 +626,7 @@ local function cleanupTomb()
 	State.TombRunning = false
 	TombTimer = 0
 	TombParts = {}
+	TombPinPos = nil
 	if TombTargetPlayer and TombTargetPlayer.Character then
 		local tChar = TombTargetPlayer.Character
 		local tHum = tChar:FindFirstChildOfClass("Humanoid")
@@ -614,6 +660,43 @@ local function applyCameraState()
 			LocalPlayer.CameraMode = CONFIG.DefaultCameraMode or Enum.CameraMode.Classic
 			LocalPlayer.CameraMinZoomDistance = CONFIG.DefaultMinZoom or 0.5
 			LocalPlayer.CameraMaxZoomDistance = CONFIG.DefaultMaxZoom or 128
+		end
+	end)
+end
+
+local function enforceAntiGrab()
+	local char, root = getCharacterParts()
+	if not char or not root then return end
+
+	pcall(function()
+		for _, obj in ipairs(char:GetDescendants()) do
+			if obj:IsA("BodyMover") or obj:IsA("LinearVelocity") or obj:IsA("VectorForce")
+				or obj:IsA("AlignPosition") or obj:IsA("Torque") or obj:IsA("Constraint") then
+				if obj.Name ~= "NoxassOrbitalHover" then
+					obj:Destroy()
+				end
+			end
+		end
+
+		local hum = char:FindFirstChildOfClass("Humanoid")
+		if hum then
+			if hum.PlatformStand then hum.PlatformStand = false end
+			if hum.Sit then hum.Sit = false end
+			local st = hum:GetState()
+			if st == Enum.HumanoidStateType.Ragdoll or st == Enum.HumanoidStateType.FallingDown then
+				hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+			end
+		end
+
+		local velMag = root.AssemblyLinearVelocity.Magnitude
+		if velMag > 65 or root.AssemblyAngularVelocity.Magnitude > 25 then
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			if AntiGrabLastSafePos then
+				root.CFrame = CFrame.new(AntiGrabLastSafePos) * CFrame.Angles(0, select(2, root.CFrame:ToEulerAnglesYXZ()), 0)
+			end
+		elseif velMag < 35 then
+			AntiGrabLastSafePos = root.Position
 		end
 	end)
 end
@@ -652,6 +735,11 @@ local function toggleNapBom()
 	end
 end
 
+local function toggleLimit1000()
+	State.Limit1000Active = not State.Limit1000Active
+	notify("noxass hub", State.Limit1000Active and "📦 Giới hạn spawn: 1000!" or "📦 Giới hạn spawn: 100.", 2.5)
+end
+
 local function actionBomHuyDiet()
 	local valid = {}
 	for _, entry in ipairs(Bombs) do
@@ -670,10 +758,9 @@ local function actionBomHuyDiet()
 		entry.slotTotal = #valid
 		entry.phase = 0
 	end
-	notify("noxass hub", "🎯 Bom hủy diệt khóa " .. tostring(chosen.Parent.Name) .. "!", 3)
+	notify("noxass hub", "🎯 Bom hủy diệt khóa " .. tostring(chosen.Parent.Name) .. " (xong dao/lửa tự về)!", 3)
 end
 
--- Phao quy dao: bay len truoc -> gom -> xoay tron -> phong nguoi gan tam ngam
 local function actionPhaoQuyDao()
 	if State.OrbitalRunning or State.PrimalRunning then
 		notify("noxass hub", "☠️ Chiêu đang chạy!", 2)
@@ -738,23 +825,22 @@ local function actionBomNguyenThuy()
 		entry.slotTotal = #valid
 		entry.phase = 0
 	end
-	notify("noxass hub", "🤓 Bom nguyên thủy khóa " .. tostring(targetRoot.Parent.Name) .. "!", 3)
+	notify("noxass hub", "🤓 Bom nguyên thủy khóa " .. tostring(targetRoot.Parent.Name) .. " (xong dao/lửa tự về)!", 3)
 end
 
--- Tornado: tren dau 30s, hut do trong 150 stud, khong lag, het 30s tat & hat ra
+-- Tornado: xuat hien o tam ngam, hut 500 stud xoay vong vong nhu loc xoay, het thoi gian tat & hat ra
 local function actionTornado()
 	if State.TornadoRunning then
-		notify("noxass hub", "🌪️ Tornado đang hoạt động (30s)!", 2)
+		cleanupTornado()
+		notify("noxass hub", "🌪️ Đã tắt Tornado sớm!", 2)
 		return
 	end
-	local char, root, head = getCharacterParts()
-	if not char or (not root and not head) then return end
-
+	local farPoint = getCrosshairAimData()
 	cleanupTornado()
 	State.TornadoRunning = true
 	TornadoTimer = 0
+	TornadoCenterPos = farPoint + Vector3.new(0, 4, 0)
 
-	local anchor = (head and head.Position) or (root.Position + Vector3.new(0, 2.2, 0))
 	local funnel = Instance.new("Part")
 	funnel.Name = "NoxassTornadoFunnel"
 	funnel.Shape = Enum.PartType.Cylinder
@@ -763,19 +849,19 @@ local function actionTornado()
 	funnel.Transparency = 0.55
 	funnel.CanCollide = false
 	funnel.Anchored = true
-	funnel.Size = Vector3.new(12, 5, 5)
-	funnel.CFrame = CFrame.new(anchor + Vector3.new(0, CONFIG.TornadoHeightOffset, 0)) * CFrame.Angles(0, 0, math.rad(90))
+	funnel.Size = Vector3.new(CONFIG.TornadoHeight, 6, 6)
+	funnel.CFrame = CFrame.new(TornadoCenterPos + Vector3.new(0, CONFIG.TornadoHeight * 0.45, 0)) * CFrame.Angles(0, 0, math.rad(90))
 	funnel.Parent = TornadoFolder
 	TornadoVisualPart = funnel
 
-	TornadoParts = collectNearbyGrabbableParts(root.Position, CONFIG.TornadoRadius, CONFIG.TornadoMaxParts)
-	notify("noxass hub", "🌪️ Tornado bật 30s! Hút " .. tostring(#TornadoParts) .. " đồ vật trong 150 stud.", 3)
+	TornadoParts = collectNearbyGrabbableParts(TornadoCenterPos, CONFIG.TornadoRadius, CONFIG.TornadoMaxParts)
+	notify("noxass hub", "🌪️ Tornado tại tâm ngắm! Hút " .. tostring(#TornadoParts) .. " đồ vật (500 stud).", 3)
 end
 
--- Mo do vat: muc tieu gan tam ngam nam xuong/dung im, 500 stud dap len 5s, het 5s hat do & hat vang muc tieu
+-- Mo do vat: ghim nguoi bi chon xuong dat, 1000 stud lao vao 8s, het 8s hat toan bo ra
 local function actionMoDoVat()
 	if State.TombRunning then
-		notify("noxass hub", "⚰️ Mộ đồ vật đang chạy (5s)!", 2)
+		notify("noxass hub", "⚰️ Mộ đồ vật đang chạy (8s)!", 2)
 		return
 	end
 	local tRoot, tPlr = findPlayerClosestToCrosshair()
@@ -790,6 +876,10 @@ local function actionMoDoVat()
 	TombTimer = 0
 	State.TombRunning = true
 
+	local groundRay = Workspace:Raycast(tRoot.Position + Vector3.new(0, 2, 0), Vector3.new(0, -30, 0))
+	local pinY = groundRay and (groundRay.Position.Y + 1.1) or (tRoot.Position.Y - 1.2)
+	TombPinPos = Vector3.new(tRoot.Position.X, pinY, tRoot.Position.Z)
+
 	local tHum = tPlr.Character:FindFirstChildOfClass("Humanoid")
 	if tHum then
 		TombSavedHipHeight = tHum.HipHeight
@@ -799,17 +889,24 @@ local function actionMoDoVat()
 	end
 
 	pcall(function()
-		tRoot.CFrame = tRoot.CFrame * CFrame.Angles(math.rad(85), 0, 0)
+		tRoot.CFrame = CFrame.new(TombPinPos) * CFrame.Angles(math.rad(88), 0, 0)
 		tRoot.AssemblyLinearVelocity = Vector3.zero
 		tRoot.AssemblyAngularVelocity = Vector3.zero
 	end)
 
-	TombParts = collectNearbyGrabbableParts(tRoot.Position, CONFIG.TombRadius, CONFIG.TombMaxParts)
-	notify("noxass hub", "⚰️ Mộ đồ vật khóa " .. tostring(tPlr.Name) .. " (" .. tostring(#TombParts) .. " đồ trong 500 stud / 5s)!", 3)
+	TombParts = collectNearbyGrabbableParts(TombPinPos, CONFIG.TombRadius, CONFIG.TombMaxParts)
+	notify("noxass hub", "⚰️ Ghìm " .. tostring(tPlr.Name) .. " | " .. tostring(#TombParts) .. " đồ (1000 stud / 8s)!", 3)
 end
 
 local function toggleAntiGrab()
 	State.AntiGrabActive = not State.AntiGrabActive
+	local _, root = getCharacterParts()
+	if State.AntiGrabActive and root then
+		AntiGrabLastSafePos = root.Position
+		AntiGrabAnchorPos = root.Position
+	else
+		AntiGrabAnchorPos = nil
+	end
 	notify("noxass hub", State.AntiGrabActive and "🛡️ Đã bật Anti Grab!" or "🛡️ Đã tắt Anti Grab.", 2.5)
 end
 
@@ -894,7 +991,7 @@ addStroke(LogoButton, 2, true)
 
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "MainMenuFrame"
-MainFrame.Size = UDim2.new(0, 245, 0, 230)
+MainFrame.Size = UDim2.new(0, 245, 0, 235)
 MainFrame.Position = UDim2.new(0, 72, 0.14, 0)
 MainFrame.BackgroundColor3 = CONFIG.Theme.BgDark
 MainFrame.Visible = false
@@ -927,7 +1024,7 @@ local VersionLabel = Instance.new("TextLabel")
 VersionLabel.Size = UDim2.new(1, -44, 0, 13)
 VersionLabel.Position = UDim2.new(0, 13, 0, 23)
 VersionLabel.BackgroundTransparency = 1
-VersionLabel.Text = "v1.1"
+VersionLabel.Text = "v1.2"
 VersionLabel.TextColor3 = CONFIG.Theme.TextSub
 VersionLabel.TextSize = 10
 VersionLabel.Font = Enum.Font.GothamMedium
@@ -1052,7 +1149,8 @@ makeButton(6, "Bom nguyên thủy 🤓", false, nil, actionBomNguyenThuy)
 makeButton(7, "Tornado 🌪️", false, nil, actionTornado)
 makeButton(8, "Mộ đồ vật ⚰️", false, nil, actionMoDoVat)
 makeButton(9, "Anti Grab 🛡️", true, function() return State.AntiGrabActive end, toggleAntiGrab)
-makeButton(10, "Unlock cam 📷", true, function() return State.UnlockCamActive end, toggleUnlockCam)
+makeButton(10, "Giới hạn 100->1000 📦", true, function() return State.Limit1000Active end, toggleLimit1000)
+makeButton(11, "Unlock cam 📷", true, function() return State.UnlockCamActive end, toggleUnlockCam)
 
 LogoButton.MouseButton1Click:Connect(function()
 	State.MenuOpen = not State.MenuOpen
@@ -1077,18 +1175,8 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	local headPos = (head and head.Position) or (rootPos + Vector3.new(0, 2.2, 0))
 	local farAimPoint, currentAimDir = getCrosshairAimData()
 
-	-- Anti Grab: ngan luc keo/hat giut tu nguoi khac len nhan vat
-	if State.AntiGrabActive and root then
-		pcall(function()
-			local hum = char:FindFirstChildOfClass("Humanoid")
-			if hum and hum.PlatformStand then
-				hum.PlatformStand = false
-			end
-			if root.AssemblyLinearVelocity.Magnitude > 95 then
-				root.AssemblyLinearVelocity = root.AssemblyLinearVelocity.Unit * 20
-			end
-			root.AssemblyAngularVelocity = Vector3.zero
-		end)
+	if State.AntiGrabActive then
+		enforceAntiGrab()
 	end
 
 	if State.UnlockCamActive then
@@ -1130,7 +1218,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		OrbitalCenterPos = OrbitalTargetHoverPos + (flatForward * 10)
 	end
 
-	-- Xu ly Phao quy dao (bay len -> gom -> xoay tron -> phong nguoi gan tam ngam)
+	-- Xu ly Phao quy dao
 	if State.OrbitalRunning then
 		OrbitalTimer += dt
 		if OrbitalBodyVel and root then
@@ -1165,7 +1253,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	-- Xu ly Bom nguyen thuy
+	-- Xu ly Bom nguyen thuy (xong thi dao / lua trai tu bay ve)
 	if State.PrimalRunning then
 		PrimalTimer += dt
 		if not PrimalTargetRoot or not PrimalTargetRoot.Parent then
@@ -1192,21 +1280,24 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	-- Xu ly Tornado (30s, 150 stud, khong lag, het 30s tat & hat ra)
+	-- Xu ly Tornado: xuat hien o tam ngam, 500 stud, xoay vong vong nhu loc xoay, het thoi gian tat & hat ra
 	if State.TornadoRunning then
 		TornadoTimer += dt
-		local tornadoAnchor = headPos + Vector3.new(0, CONFIG.TornadoHeightOffset, 0)
+		if not TornadoCenterPos then
+			TornadoCenterPos = farAimPoint + Vector3.new(0, 4, 0)
+		end
+
 		if TornadoVisualPart and TornadoVisualPart.Parent then
 			pcall(function()
-				TornadoVisualPart.CFrame = CFrame.new(tornadoAnchor)
-					* CFrame.Angles(0, TornadoTimer * 4, math.rad(90))
+				TornadoVisualPart.CFrame = CFrame.new(TornadoCenterPos + Vector3.new(0, CONFIG.TornadoHeight * 0.45, 0))
+					* CFrame.Angles(0, TornadoTimer * 5, math.rad(90))
 			end)
 		end
 
 		tornadoRescanAccum += dt
-		if tornadoRescanAccum >= 1.0 then
+		if tornadoRescanAccum >= 0.8 then
 			tornadoRescanAccum = 0
-			local fresh = collectNearbyGrabbableParts(rootPos, CONFIG.TornadoRadius, CONFIG.TornadoMaxParts)
+			local fresh = collectNearbyGrabbableParts(TornadoCenterPos, CONFIG.TornadoRadius, CONFIG.TornadoMaxParts)
 			local seen = {}
 			for _, p in ipairs(TornadoParts) do
 				if p and p.Parent and not p.Anchored then seen[p] = true end
@@ -1220,39 +1311,43 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end
 
 		if TornadoTimer >= CONFIG.TornadoDuration then
-			for _, p in ipairs(TornadoParts) do
+			for idx, p in ipairs(TornadoParts) do
 				if p and p.Parent and not p.Anchored then
-					local outDir = (p.Position - tornadoAnchor)
-					if outDir.Magnitude < 0.2 then outDir = Vector3.new(math.random(-10, 10), 6, math.random(-10, 10)) end
+					local outDir = (p.Position - TornadoCenterPos)
+					if outDir.Magnitude < 0.2 then
+						local a = (idx / math.max(#TornadoParts, 1)) * math.pi * 2
+						outDir = Vector3.new(math.cos(a), 0.7, math.sin(a))
+					end
 					pcall(function()
-						p.AssemblyLinearVelocity = outDir.Unit * 135 + Vector3.new(0, 65, 0)
-						p.AssemblyAngularVelocity = Vector3.new(12, 18, 12)
+						p.AssemblyLinearVelocity = outDir.Unit * 165 + Vector3.new(0, 80, 0)
+						p.AssemblyAngularVelocity = Vector3.new(15, 22, 15)
 					end)
 				end
 			end
 			cleanupTornado()
-			notify("noxass hub", "🌪️ Tornado hết 30s — đã hất đồ vật ra ngoài!", 2.5)
+			notify("noxass hub", "🌪️ Tornado kết thúc — đã hất đồ vật ra ngoài!", 2.5)
 		else
 			for idx = #TornadoParts, 1, -1 do
 				local p = TornadoParts[idx]
 				if not p or not p.Parent or p.Anchored then
 					table.remove(TornadoParts, idx)
 				else
-					local ang = (TornadoTimer * CONFIG.TornadoSpinSpeed) + (idx * 0.65)
-					local rad = 3.5 + ((idx % 6) * 1.4)
-					local yOff = ((idx % 7) - 3) * 2.2
-					local goal = tornadoAnchor + Vector3.new(math.cos(ang) * rad, yOff, math.sin(ang) * rad)
+					local heightRatio = math.clamp((idx % 20) / 19, 0, 1)
+					local yOff = heightRatio * CONFIG.TornadoHeight
+					local vortexRad = 3.0 + (heightRatio * 14.0)
+					local ang = (TornadoTimer * CONFIG.TornadoSpinSpeed) + (idx * 0.55)
+					local goal = TornadoCenterPos + Vector3.new(math.cos(ang) * vortexRad, yOff, math.sin(ang) * vortexRad)
 					local delta = goal - p.Position
 					pcall(function()
-						p.AssemblyLinearVelocity = delta.Magnitude > 0.1 and (delta.Unit * math.clamp(delta.Magnitude * 6.5, 18, 95)) or Vector3.zero
-						p.AssemblyAngularVelocity = Vector3.new(0, 14, 0)
+						p.AssemblyLinearVelocity = delta.Magnitude > 0.1 and (delta.Unit * math.clamp(delta.Magnitude * 7.5, 24, 125)) or Vector3.zero
+						p.AssemblyAngularVelocity = Vector3.new(0, 18, 0)
 					end)
 				end
 			end
 		end
 	end
 
-	-- Xu ly Mo do vat (5s dap do len nguoi bi chon, het 5s hat do & hat vang muc tieu)
+	-- Xu ly Mo do vat: ghim nguoi bi chon xuong dat, 1000 stud lao vao 8s, het 8s hat toan bo ra
 	if State.TombRunning then
 		TombTimer += dt
 		local tRoot = TombTargetRoot
@@ -1260,23 +1355,23 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			cleanupTomb()
 		else
 			pcall(function()
+				tRoot.CFrame = CFrame.new(TombPinPos or tRoot.Position) * CFrame.Angles(math.rad(88), 0, 0)
 				tRoot.AssemblyLinearVelocity = Vector3.zero
 				tRoot.AssemblyAngularVelocity = Vector3.zero
 			end)
 
 			if TombTimer >= CONFIG.TombDuration then
-				local targetPos = tRoot.Position
+				local blastCenter = TombPinPos or tRoot.Position
 				for idx, p in ipairs(TombParts) do
 					if p and p.Parent and not p.Anchored then
 						local spreadAng = (idx / math.max(#TombParts, 1)) * math.pi * 2
-						local pushDir = Vector3.new(math.cos(spreadAng) * 0.7, 1.25, math.sin(spreadAng) * 0.7).Unit
+						local pushDir = Vector3.new(math.cos(spreadAng) * 0.85, 1.15, math.sin(spreadAng) * 0.85).Unit
 						pcall(function()
-							p.AssemblyLinearVelocity = pushDir * 220
+							p.AssemblyLinearVelocity = pushDir * 240
 							p.AssemblyAngularVelocity = Vector3.new(25, 25, 25)
 						end)
 					end
 				end
-				-- Hat vang nguoi bi chon
 				local tHum = TombTargetPlayer and TombTargetPlayer.Character and TombTargetPlayer.Character:FindFirstChildOfClass("Humanoid")
 				if tHum then
 					pcall(function()
@@ -1286,25 +1381,25 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 				end
 				pcall(function()
 					tRoot.Anchored = false
-					tRoot.AssemblyLinearVelocity = Vector3.new(math.random(-35, 35), 240, math.random(-35, 35))
+					tRoot.AssemblyLinearVelocity = Vector3.new(math.random(-45, 45), 240, math.random(-45, 45))
 					tRoot.AssemblyAngularVelocity = Vector3.new(18, 22, 18)
 				end)
 				cleanupTomb()
-				notify("noxass hub", "⚰️ Hết 5s — đã hất đồ & hất văng mục tiêu!", 2.5)
+				notify("noxass hub", "⚰️ Hết 8s — đã hất toàn bộ đồ vật & hất văng mục tiêu!", 2.5)
 			else
-				local pileCenter = tRoot.Position + Vector3.new(0, 1.5, 0)
+				local pileCenter = (TombPinPos or tRoot.Position) + Vector3.new(0, 1.2, 0)
 				for idx = #TombParts, 1, -1 do
 					local p = TombParts[idx]
 					if not p or not p.Parent or p.Anchored then
 						table.remove(TombParts, idx)
 					else
-						local ang = (TombTimer * 5.0) + (idx * 0.8)
-						local r = 1.2 + ((idx % 4) * 0.7)
-						local h = 0.6 + ((idx % 5) * 0.9)
+						local ang = (TombTimer * 6.0) + (idx * 0.75)
+						local r = 1.0 + ((idx % 4) * 0.65)
+						local h = 0.5 + ((idx % 6) * 0.85)
 						local goal = pileCenter + Vector3.new(math.cos(ang) * r, h, math.sin(ang) * r)
 						local delta = goal - p.Position
 						pcall(function()
-							p.AssemblyLinearVelocity = delta.Magnitude > 0.1 and (delta.Unit * math.clamp(delta.Magnitude * 9.5, 35, 165)) or Vector3.zero
+							p.AssemblyLinearVelocity = delta.Magnitude > 0.1 and (delta.Unit * math.clamp(delta.Magnitude * 11.0, 55, 220)) or Vector3.zero
 							p.AssemblyAngularVelocity = Vector3.zero
 						end)
 					end
@@ -1342,12 +1437,14 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			if entry.mode == "fire" then
 				entry.phase += dt
 				applyBoostedProjectileVelocity(part, entry.launchDir or currentAimDir, CONFIG.FirePower)
-				if entry.phase > 1.6 then entry.mode = "orbit"; entry.phase = 0 end
+				if entry.phase > 1.6 then
+					triggerSkillEndReturn(entry)
+				end
 			elseif entry.mode == "destroyer_orbit" then
 				entry.phase += dt
 				local tRoot = entry.aimTargetPart
 				if not tRoot or not tRoot.Parent then
-					entry.mode = "orbit"; entry.phase = 0
+					triggerSkillEndReturn(entry)
 				else
 					local tPos = tRoot.Position
 					local convergeRatio = math.clamp(entry.phase / CONFIG.DestroyerConvergeTime, 0, 1)
@@ -1357,7 +1454,9 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 					local delta = goalPos - part.Position
 					local spd = (tPos - part.Position).Magnitude <= 4.0 and CONFIG.FirePower or math.clamp(delta.Magnitude * 8.5, 32, CONFIG.DestroyerChaseSpeed)
 					applyBoostedProjectileVelocity(part, delta.Magnitude > 0.1 and delta or (tPos - part.Position), spd)
-					if entry.phase > 4.2 then entry.mode = "orbit"; entry.phase = 0; entry.aimTargetPart = nil end
+					if entry.phase > 4.2 then
+						triggerSkillEndReturn(entry)
+					end
 				end
 			elseif entry.mode == "orbital" then
 				local count = math.max(entry.slotTotal or total, 1)
@@ -1410,7 +1509,16 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 					if delta.Magnitude > 0.15 then dir = delta.Unit end
 				end
 				applyBoostedProjectileVelocity(part, dir, CONFIG.PrimalStrikeSpeed)
-				if entry.phase > 3.2 then entry.mode = "orbit"; entry.phase = 0; entry.aimTargetPart = nil end
+				if entry.phase > 3.2 then
+					triggerSkillEndReturn(entry)
+				end
+			elseif entry.mode == "return_orbit" then
+				local ang = OrbitAngle + (((math.pi * 2) / math.max(total, 1)) * i)
+				local returnGoal = rootPos + Vector3.new(math.cos(ang) * CONFIG.OrbitRadius, CONFIG.OrbitHeightOffset, math.sin(ang) * CONFIG.OrbitRadius)
+				moveBombSmooth(part, returnGoal, CONFIG.PullForce * 1.4, avoidVec, false)
+				if (returnGoal - part.Position).Magnitude <= 5.5 then
+					entry.mode = "orbit"
+				end
 			elseif entry.headOrbit then
 				entry.headAngle = (entry.headAngle + CONFIG.HeadOrbitSpeed * dt) % (math.pi * 2)
 				moveBombSmooth(part, headPos + Vector3.new(math.cos(entry.headAngle) * CONFIG.HeadOrbitRadius, CONFIG.HeadOrbitHeight, math.sin(entry.headAngle) * CONFIG.HeadOrbitRadius), CONFIG.PullForce, avoidVec, gentleCapture)
@@ -1428,6 +1536,7 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	State.PrimalRunning = false
 	OrbitalTargetRoot = nil
 	PrimalTargetRoot = nil
+	AntiGrabLastSafePos = nil
 	clearOrbitalMover()
 	cleanupTornado()
 	cleanupTomb()
@@ -1437,4 +1546,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	end
 end))
 
-notify("noxass hub", "Sẵn sàng v1.1! Đã cập nhật x10 sát thương, bay lên Pháo quỹ đạo, Tornado, Mộ đồ vật & Anti Grab!", 3.5)
+notify("noxass hub", "Sẵn sàng v1.2! Tornado tâm ngắm 500 stud, Mộ 1000 stud 8s, Anti Grab, giới hạn 1000 & dao/lửa tự về!", 3.5)
