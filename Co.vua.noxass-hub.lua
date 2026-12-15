@@ -12,19 +12,18 @@ for _, name in ipairs({ "NoxassChessAdvisorGui", "NoxassChessArrowFolder" }) do
 	end
 end
 
--- =================== CAU HINH ===================
 local CONFIG = {
 	LogoSize = 46,
 	SearchDepth = 3,
-	MaxFrontDistance = 22,
-	MinForwardDot = 0.25,
-	MinPiecesRequired = 6,
+	MaxFrontDistance = 35,
+	MinForwardDot = -0.2,
+	MinPiecesRequired = 2,
 	AutoSuggestInterval = 2.0,
 }
 
 local State = {
-	ChatOpen = false,
-	MySide = "w", -- "w" = Trang, "b" = Den
+	ChatOpen = true,
+	MySide = "w",
 	AutoSuggest = false,
 	LastBoardHash = "",
 }
@@ -49,7 +48,6 @@ local function coordToAlgebraic(r, c)
 	return FILES[c] .. tostring(9 - r)
 end
 
--- =================== MUI TEN CHI NUOC DI ===================
 local function clearMoveArrow()
 	for _, child in ipairs(ArrowFolder:GetChildren()) do
 		pcall(function() child:Destroy() end)
@@ -60,100 +58,107 @@ local function drawMoveArrow(fromPos, toPos)
 	clearMoveArrow()
 	if not fromPos or not toPos then return end
 
-	local startPt = fromPos + Vector3.new(0, 0.85, 0)
-	local endPt = toPos + Vector3.new(0, 0.85, 0)
-	local diff = endPt - startPt
-	local dist = diff.Magnitude
-	if dist < 0.05 then return end
+	pcall(function()
+		local startPt = fromPos + Vector3.new(0, 0.85, 0)
+		local endPt = toPos + Vector3.new(0, 0.85, 0)
+		local diff = endPt - startPt
+		local dist = diff.Magnitude
+		if dist < 0.05 then return end
 
-	local dir = diff.Unit
-	local shaftLen = math.max(0.2, dist - 0.8)
-	local shaftMid = startPt + dir * (shaftLen * 0.5)
+		local dir = diff.Unit
+		local shaftLen = math.max(0.2, dist - 0.8)
+		local shaftMid = startPt + dir * (shaftLen * 0.5)
 
-	local shaft = Instance.new("Part")
-	shaft.Name = "ChessArrowShaft"
-	shaft.Material = Enum.Material.Neon
-	shaft.Color = Color3.fromRGB(255, 215, 65)
-	shaft.CanCollide = false
-	shaft.Anchored = true
-	shaft.Size = Vector3.new(0.24, 0.24, shaftLen)
-	shaft.CFrame = CFrame.lookAt(shaftMid, endPt)
-	shaft.Parent = ArrowFolder
+		local shaft = Instance.new("Part")
+		shaft.Name = "ChessArrowShaft"
+		shaft.Material = Enum.Material.Neon
+		shaft.Color = Color3.fromRGB(255, 215, 65)
+		shaft.CanCollide = false
+		shaft.Anchored = true
+		shaft.Size = Vector3.new(0.24, 0.24, shaftLen)
+		shaft.CFrame = CFrame.lookAt(shaftMid, endPt)
+		shaft.Parent = ArrowFolder
 
-	local tipPos = startPt + dir * (shaftLen + 0.4)
-	local tip = Instance.new("Part")
-	tip.Name = "ChessArrowTip"
-	tip.Shape = Enum.PartType.Cone
-	tip.Material = Enum.Material.Neon
-	tip.Color = Color3.fromRGB(255, 95, 95)
-	tip.CanCollide = false
-	tip.Anchored = true
-	tip.Size = Vector3.new(0.95, 0.65, 0.65)
-	tip.CFrame = CFrame.lookAt(tipPos, endPt) * CFrame.Angles(0, math.rad(90), 0)
-	tip.Parent = ArrowFolder
+		local tipPos = startPt + dir * (shaftLen + 0.4)
+		local tip = Instance.new("Part")
+		tip.Name = "ChessArrowTip"
+		tip.Shape = Enum.PartType.Cone
+		tip.Material = Enum.Material.Neon
+		tip.Color = Color3.fromRGB(255, 95, 95)
+		tip.CanCollide = false
+		tip.Anchored = true
+		tip.Size = Vector3.new(0.95, 0.65, 0.65)
+		tip.CFrame = CFrame.lookAt(tipPos, endPt) * CFrame.Angles(0, math.rad(90), 0)
+		tip.Parent = ArrowFolder
+	end)
 end
 
--- =================== KIEM TRA BAN CO TRUOC MAT ===================
 local function parsePieceCode(nameStr)
 	local s = string.lower(nameStr or "")
-	local isBlack = string.find(s, "black") or string.find(s, "dark") or string.find(s, "_b")
-	local isWhite = string.find(s, "white") or string.find(s, "light") or string.find(s, "_w")
+	local isBlack = string.find(s, "black") or string.find(s, "dark") or string.find(s, "purple") or string.find(s, "_b") or string.find(s, "b_")
+	local isWhite = string.find(s, "white") or string.find(s, "light") or string.find(s, "_w") or string.find(s, "w_")
 
 	local pType = nil
-	if string.find(s, "pawn") then pType = "P"
-	elseif string.find(s, "knight") then pType = "N"
-	elseif string.find(s, "bishop") then pType = "B"
-	elseif string.find(s, "rook") then pType = "R"
-	elseif string.find(s, "queen") then pType = "Q"
-	elseif string.find(s, "king") then pType = "K"
+	if string.find(s, "pawn") or string.find(s, "tot") then pType = "P"
+	elseif string.find(s, "knight") or string.find(s, "horse") or string.find(s, "ma") then pType = "N"
+	elseif string.find(s, "bishop") or string.find(s, "tuong") then pType = "B"
+	elseif string.find(s, "rook") or string.find(s, "castle") or string.find(s, "xe") then pType = "R"
+	elseif string.find(s, "queen") or string.find(s, "hau") then pType = "Q"
+	elseif string.find(s, "king") or string.find(s, "vua") then pType = "K"
 	end
 
 	if not pType then return nil end
 	if isBlack and not isWhite then
 		return string.lower(pType)
 	end
-	if isWhite and not isBlack then
-		return pType
-	end
-	return nil
+	return pType
 end
 
 local function isBoardLikeObject(obj)
 	local s = string.lower(obj.Name or "")
-	return string.find(s, "chessboard") or string.find(s, "chess_board")
-		or string.find(s, "board") or string.find(s, "square") or string.find(s, "tile")
+	return string.find(s, "chess") or string.find(s, "board") or string.find(s, "square") or string.find(s, "tile")
+end
+
+local function getObjectPos(obj)
+	if obj:IsA("BasePart") then
+		return obj.Position
+	elseif obj:IsA("Model") then
+		if obj.PrimaryPart then
+			return obj.PrimaryPart.Position
+		end
+		local part = obj:FindFirstChildWhichIsA("BasePart", true)
+		return part and part.Position or nil
+	end
+	return nil
 end
 
 local function scanBoardInFrontOfPlayer()
 	local char = LocalPlayer.Character
-	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local root = char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChildWhichIsA("BasePart"))
 	if not root then
 		clearMoveArrow()
-		return nil, nil, "Không tìm thấy nhân vật nên chưa kiểm tra được bàn cờ trước mặt."
+		return nil, nil, "Không tìm thấy nhân vật nên chưa soi được."
 	end
 
 	local origin = root.Position
 	local lookDir = root.CFrame.LookVector.Unit
+	local cam = Workspace.CurrentCamera
+	local camLook = cam and cam.CFrame.LookVector.Unit or lookDir
 
 	local frontBoardAnchor = nil
 	local bestBoardDist = CONFIG.MaxFrontDistance
-
 	local frontPieces = {}
-	for _, obj in ipairs(Workspace:GetDescendants()) do
-		if not Players:GetPlayerFromCharacter(obj) then
-			local pos = nil
-			if obj:IsA("BasePart") then
-				pos = obj.Position
-			elseif obj:IsA("Model") then
-				pos = (obj.PrimaryPart and obj.PrimaryPart.Position)
-					or (obj:FindFirstChildWhichIsA("BasePart") and obj:FindFirstChildWhichIsA("BasePart").Position)
-			end
+	local sampleNames = {}
 
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if (obj:IsA("BasePart") or obj:IsA("Model")) and not Players:GetPlayerFromCharacter(obj) then
+			local pos = getObjectPos(obj)
 			if pos then
 				local rel = pos - origin
 				local dist = rel.Magnitude
 				if dist > 0.2 and dist <= CONFIG.MaxFrontDistance then
-					local dot = lookDir:Dot(rel.Unit)
+					local unitRel = rel.Unit
+					local dot = math.max(lookDir:Dot(unitRel), camLook:Dot(unitRel))
 					if dot >= CONFIG.MinForwardDot then
 						if isBoardLikeObject(obj) and dist < bestBoardDist then
 							bestBoardDist = dist
@@ -161,12 +166,14 @@ local function scanBoardInFrontOfPlayer()
 						end
 
 						local code = parsePieceCode(obj.Name)
+						if not code and obj.Parent and obj.Parent ~= Workspace then
+							code = parsePieceCode(obj.Parent.Name)
+						end
 						if code then
-							table.insert(frontPieces, {
-								code = code,
-								pos = pos,
-								dist = dist,
-							})
+							table.insert(frontPieces, { code = code, pos = pos, dist = dist })
+							if #sampleNames < 5 then
+								table.insert(sampleNames, obj.Name)
+							end
 						end
 					end
 				end
@@ -174,14 +181,11 @@ local function scanBoardInFrontOfPlayer()
 		end
 	end
 
-	if not frontBoardAnchor and #frontPieces < CONFIG.MinPiecesRequired then
-		clearMoveArrow()
-		return nil, nil, "Không có bàn cờ nào ở trước mặt! Hãy đứng đối diện bàn cờ rồi bấm soi lại nhé."
-	end
-
 	if #frontPieces < CONFIG.MinPiecesRequired then
 		clearMoveArrow()
-		return nil, nil, "Có bàn cờ trước mặt nhưng chưa thấy đủ quân cờ trên bàn để phân tích."
+		local info = frontBoardAnchor and "Có bàn cờ trước mặt nhưng chưa nhận diện được tên quân cờ trong game."
+			or "Chưa thấy bàn cờ hoặc quân cờ nào ở trước mặt (hãy quay mặt/camera thẳng vào bàn cờ nhé)."
+		return nil, nil, info
 	end
 
 	local minX, maxX = math.huge, -math.huge
@@ -195,6 +199,7 @@ local function scanBoardInFrontOfPlayer()
 
 	local spanX = math.max(maxX - minX, 2)
 	local spanZ = math.max(maxZ - minZ, 2)
+	local midZ = (minZ + maxZ) * 0.5
 	local centerY = frontPieces[1].pos.Y
 
 	local board = {}
@@ -213,14 +218,17 @@ local function scanBoardInFrontOfPlayer()
 	for _, item in ipairs(frontPieces) do
 		local c = math.clamp(math.floor(((item.pos.X - minX) / spanX) * 7.99) + 1, 1, 8)
 		local r = math.clamp(math.floor(((item.pos.Z - minZ) / spanZ) * 7.99) + 1, 1, 8)
-		board[r][c] = item.code
+		local code = item.code
+		if string.upper(code) == code and item.pos.Z < midZ - (spanZ * 0.15) then
+			code = string.lower(code)
+		end
+		board[r][c] = code
 		sqPos[r][c] = item.pos
 	end
 
 	return board, sqPos, nil
 end
 
--- =================== MINIMAX ALPHA-BETA ===================
 local function isWhitePiece(p) return p ~= "." and string.upper(p) == p end
 local function isBlackPiece(p) return p ~= "." and string.lower(p) == p end
 
@@ -371,7 +379,6 @@ local function minimax(b, depth, alpha, beta, maximizingWhite)
 	end
 end
 
--- =================== GIAO DIEN LOGO ♟️ & KHUNG CHAT AI ===================
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "NoxassChessAdvisorGui"
 ScreenGui.ResetOnSpawn = false
@@ -395,7 +402,7 @@ ChatFrame.Name = "ChessAiChatFrame"
 ChatFrame.Size = UDim2.new(0, 290, 0, 275)
 ChatFrame.Position = UDim2.new(0, 72, 0.16, 0)
 ChatFrame.BackgroundColor3 = Color3.fromRGB(24, 26, 30)
-ChatFrame.Visible = false
+ChatFrame.Visible = State.ChatOpen
 ChatFrame.Active = true
 ChatFrame.Parent = ScreenGui
 Instance.new("UICorner", ChatFrame).CornerRadius = UDim.new(0, 14)
@@ -503,37 +510,42 @@ ChatPad.Parent = ChatScroll
 local msgOrder = 0
 local function pushChatMessage(sender, text, accentColor)
 	msgOrder += 1
-	local bubble = Instance.new("Frame")
-	bubble.LayoutOrder = msgOrder
-	bubble.Size = UDim2.new(1, -4, 0, 0)
-	bubble.AutomaticSize = Enum.AutomaticSize.Y
-	bubble.BackgroundColor3 = Color3.fromRGB(40, 44, 52)
-	bubble.Parent = ChatScroll
-	Instance.new("UICorner", bubble).CornerRadius = UDim.new(0, 8)
+	local ok = pcall(function()
+		local bubble = Instance.new("Frame")
+		bubble.LayoutOrder = msgOrder
+		bubble.Size = UDim2.new(1, -4, 0, 0)
+		bubble.AutomaticSize = Enum.AutomaticSize.Y
+		bubble.BackgroundColor3 = Color3.fromRGB(40, 44, 52)
+		bubble.Parent = ChatScroll
+		Instance.new("UICorner", bubble).CornerRadius = UDim.new(0, 8)
 
-	local pad = Instance.new("UIPadding")
-	pad.PaddingTop = UDim.new(0, 6)
-	pad.PaddingBottom = UDim.new(0, 6)
-	pad.PaddingLeft = UDim.new(0, 8)
-	pad.PaddingRight = UDim.new(0, 8)
-	pad.Parent = bubble
+		local pad = Instance.new("UIPadding")
+		pad.PaddingTop = UDim.new(0, 6)
+		pad.PaddingBottom = UDim.new(0, 6)
+		pad.PaddingLeft = UDim.new(0, 8)
+		pad.PaddingRight = UDim.new(0, 8)
+		pad.Parent = bubble
 
-	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, 0, 0, 0)
-	lbl.AutomaticSize = Enum.AutomaticSize.Y
-	lbl.BackgroundTransparency = 1
-	lbl.TextWrapped = true
-	lbl.RichText = true
-	lbl.Text = "<b>" .. sender .. ":</b> " .. text
-	lbl.TextColor3 = accentColor or Color3.fromRGB(238, 241, 245)
-	lbl.Font = Enum.Font.Gotham
-	lbl.TextSize = 12
-	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.Parent = bubble
+		local lbl = Instance.new("TextLabel")
+		lbl.Size = UDim2.new(1, 0, 0, 0)
+		lbl.AutomaticSize = Enum.AutomaticSize.Y
+		lbl.BackgroundTransparency = 1
+		lbl.TextWrapped = true
+		lbl.RichText = true
+		lbl.Text = "<b>" .. tostring(sender) .. ":</b> " .. tostring(text)
+		lbl.TextColor3 = accentColor or Color3.fromRGB(238, 241, 245)
+		lbl.Font = Enum.Font.Gotham
+		lbl.TextSize = 12
+		lbl.TextXAlignment = Enum.TextXAlignment.Left
+		lbl.Parent = bubble
 
-	task.defer(function()
-		ChatScroll.CanvasPosition = Vector2.new(0, ChatScroll.AbsoluteCanvasSize.Y)
+		task.defer(function()
+			ChatScroll.CanvasPosition = Vector2.new(0, ChatScroll.AbsoluteCanvasSize.Y)
+		end)
 	end)
+	if not ok then
+		warn("Lỗi hiển thị tin nhắn chat AI:", text)
+	end
 end
 
 local ScanBtn = Instance.new("TextButton")
@@ -548,7 +560,12 @@ ScanBtn.Parent = ChatFrame
 Instance.new("UICorner", ScanBtn).CornerRadius = UDim.new(0, 10)
 
 local function analyzeAndReply(isAuto)
-	local board, sqPos, err = scanBoardInFrontOfPlayer()
+	local ok, board, sqPos, err = pcall(scanBoardInFrontOfPlayer)
+	if not ok then
+		clearMoveArrow()
+		pushChatMessage("AI Cờ Vua", "Lỗi khi quét bàn cờ: " .. tostring(board), Color3.fromRGB(255, 140, 140))
+		return
+	end
 	if not board or not sqPos then
 		if not isAuto then
 			pushChatMessage("AI Cờ Vua", err or "Chưa thấy bàn cờ trước mặt.", Color3.fromRGB(255, 190, 140))
@@ -566,10 +583,10 @@ local function analyzeAndReply(isAuto)
 	end
 	State.LastBoardHash = boardHash
 
-	local evalScore, bestMove = minimax(board, CONFIG.SearchDepth, -math.huge, math.huge, State.MySide == "w")
-	if not bestMove then
+	local evalOk, evalScore, bestMove = pcall(minimax, board, CONFIG.SearchDepth, -math.huge, math.huge, State.MySide == "w")
+	if not evalOk or not bestMove then
 		clearMoveArrow()
-		pushChatMessage("AI Cờ Vua", "Có bàn cờ trước mặt nhưng chưa tìm được nước đi hợp lệ.", Color3.fromRGB(255, 190, 140))
+		pushChatMessage("AI Cờ Vua", "Có bàn cờ trước mặt nhưng chưa tìm được nước đi hợp lệ cho phe hiện tại.", Color3.fromRGB(255, 190, 140))
 		return
 	end
 
@@ -589,7 +606,7 @@ local function analyzeAndReply(isAuto)
 
 	pushChatMessage(
 		"AI Cờ Vua",
-		string.format("➤ Mũi tên chỉ: <b>%s (%s → %s)</b> để %s (Điểm: %+d)", pieceName, fromSq, toSq, reason, evalScore),
+		string.format("➤ Mũi tên chỉ: <b>%s (%s → %s)</b> để %s (Điểm: %+d)", pieceName, fromSq, toSq, reason, evalScore or 0),
 		Color3.fromRGB(165, 235, 195)
 	)
 end
@@ -636,4 +653,4 @@ task.spawn(function()
 	end
 end)
 
-pushChatMessage("AI Cờ Vua", "Đứng đối diện bàn cờ rồi bấm <b>🔍 Soi bàn cờ & Gợi ý nước đi</b> — không có bàn cờ trước mặt sẽ không soi nha~")
+pushChatMessage("AI Cờ Vua", "Ngồi đối diện bàn cờ rồi bấm <b>🔍 Soi bàn cờ & Gợi ý nước đi</b> nha Chủ nhân~")
