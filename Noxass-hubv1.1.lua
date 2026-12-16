@@ -72,11 +72,11 @@ local CONFIG = {
 	SpiderRequiredLadders = 12,
 	SpiderLegCount = 4,
 	SpiderSegmentsPerLeg = 3,
-	SpiderLiftHeight = 9.0,
-	SpiderLegSpan = 16.5,
-	SpiderStepHeight = 4.5,
-	SpiderStepSpeed = 9.5,
-	SpiderWalkSpeed = 22,
+	SpiderLiftHeight = 12.0,
+	SpiderLegSpan = 22.0,
+	SpiderStepHeight = 5.0,
+	SpiderStepSpeed = 10.0,
+	SpiderWalkSpeed = 24,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -655,7 +655,7 @@ local function applyCameraState()
 	end)
 end
 
--- =================== DEM THANG TRONG VUNG QUY DAO & 4 CHAN NHEN XOE RONG ===================
+-- =================== DEM THANG TRONG VUNG QUY DAO & 4 CHAN NHEN TACH RONG ===================
 local function isPartInOrbitZone(part, rootPos)
 	if not part or not part.Parent or not rootPos then return false end
 	local pos = part.Position
@@ -762,10 +762,10 @@ local function activateSpiderMorphWith12Ladders(laddersList)
 		end)
 	end
 
-	-- 4 chan nhện xòe ra 4 hướng (trước-trái, trước-phải, sau-trái, sau-phải), mỗi chân 3 đốt thang
+	-- Tach 4 chan nhen xoe 4 goc cheo (45, 135, 225, 315 do), moi chan 3 dot thang
 	local idx = 0
 	for legIdx = 1, CONFIG.SpiderLegCount do
-		local angle = (((legIdx - 1) / CONFIG.SpiderLegCount) * math.pi * 2) + (math.pi / 4)
+		local angle = (((legIdx - 1) / CONFIG.SpiderLegCount) * math.pi * 2) + (math.pi * 0.25)
 		local segs = {}
 		for sIdx = 1, CONFIG.SpiderSegmentsPerLeg do
 			idx += 1
@@ -790,7 +790,7 @@ local function activateSpiderMorphWith12Ladders(laddersList)
 	State.SpiderStanding = false
 	SpiderAnimTime = 0
 	setSpiderCharacterState(true, false)
-	notify("noxass hub", "Đã xếp 4 chân nhện xòe rộng! Bấm Nhảy để nhấc lên.", 3)
+	notify("noxass hub", "Đã tách 4 chân nhện xòe rộng! Bấm Nhảy để nhấc lên.", 3)
 end
 
 local function toggleMorphAction()
@@ -1188,10 +1188,10 @@ trackConnection(UserInputService.JumpRequest:Connect(function()
 		setSpiderCharacterState(true, true)
 		if root then
 			pcall(function()
-				root.AssemblyLinearVelocity = Vector3.new(0, 32, 0)
+				root.AssemblyLinearVelocity = Vector3.new(0, 34, 0)
 			end)
 		end
-		notify("noxass hub", "Đã bật nhấc chân nhện!", 2)
+		notify("noxass hub", "Đã nhấc chân nhện lên!", 2)
 	end
 end))
 
@@ -1624,7 +1624,22 @@ trackConnection(RunService.RenderStepped:Connect(function()
 	end)
 end))
 
--- =================== 4 CHAN NHEN XOE RONG 4 PHIA (KHONG GOM CUC) ===================
+-- =================== 4 CHAN NHEN TACH RONG & KEODAI DUNG THEO KHOP ===================
+local function orientSegmentBetweenPoints(part, a, b, thickness)
+	local delta = b - a
+	local dist = math.max(1.5, delta.Magnitude)
+	local mid = (a + b) * 0.5
+	local dir = delta.Magnitude > 0.001 and delta.Unit or Vector3.new(0, -1, 0)
+	-- CFrame.lookAt co truc -Z huong tu mid -> b; xoay +90 do quanh X de truc +Y huong tu a -> b
+	local cf = CFrame.lookAt(mid, mid + dir) * CFrame.Angles(math.pi * 0.5, 0, 0)
+	pcall(function()
+		part.Anchored = true
+		part.CanCollide = false
+		part.Size = Vector3.new(thickness, dist, thickness)
+		part.CFrame = cf
+	end)
+end
+
 local function updateSpiderLegsAnimation(dt, root, rootPos, moveDir, yaw)
 	if not State.SpiderTransformed or #SpiderLegsData == 0 then return end
 
@@ -1642,21 +1657,20 @@ local function updateSpiderLegsAnimation(dt, root, rootPos, moveDir, yaw)
 	local isMoving = moveDir and moveDir.Magnitude > 0.05
 	SpiderAnimTime += dt * (isMoving and CONFIG.SpiderStepSpeed or 2.2)
 
-	local bodyCenter = rootPos + Vector3.new(0, State.SpiderStanding and 2.5 or 0.4, 0)
+	local bodyCenter = rootPos + Vector3.new(0, State.SpiderStanding and 3.5 or 0.2, 0)
 
 	for _, leg in ipairs(SpiderLegsData) do
-		-- Giu goc xoe 4 huong co dinh/theo huong nhin de khong bi xoay gom thanh 1 cuc
-		local worldAngle = leg.baseAngle + (yaw * 0.25)
+		-- 4 chan tach 4 goc co dinh + xoay nhe theo huong nhin
+		local worldAngle = leg.baseAngle + (yaw * 0.35)
 		local dirXZ = Vector3.new(math.cos(worldAngle), 0, math.sin(worldAngle))
-		local sideXZ = Vector3.new(-math.sin(worldAngle), 0, math.cos(worldAngle))
 
-		local strideOffset = (State.SpiderStanding and isMoving) and (dirXZ * (math.sin(SpiderAnimTime + leg.phaseOffset) * 4.2)) or Vector3.zero
-		local probeOrigin = rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, 12, 0)
-		local ray = Workspace:Raycast(probeOrigin, Vector3.new(0, -40, 0), params)
-		local groundPos = ray and ray.Position or (rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, -2.6, 0))
+		local strideOffset = (State.SpiderStanding and isMoving) and (dirXZ * (math.sin(SpiderAnimTime + leg.phaseOffset) * 5.0)) or Vector3.zero
+		local probeOrigin = rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, 14, 0)
+		local ray = Workspace:Raycast(probeOrigin, Vector3.new(0, -45, 0), params)
+		local groundPos = ray and ray.Position or (rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, -2.5, 0))
 
 		if State.SpiderStanding and isMoving then
-			if (groundPos - leg.nextFootPos).Magnitude > 2.5 and not leg.stepping then
+			if (groundPos - leg.nextFootPos).Magnitude > 2.6 and not leg.stepping then
 				leg.stepping = true
 				leg.stepProgress = 0
 				leg.prevFootPos = leg.footPos
@@ -1679,26 +1693,17 @@ local function updateSpiderLegsAnimation(dt, root, rootPos, moveDir, yaw)
 			leg.footPos = leg.footPos:Lerp(groundPos, math.min(1, dt * 10))
 		end
 
-		-- 4 khop xoe rong ra ngoai theo tung huong chan nhện
-		local p0 = bodyCenter + (dirXZ * 2.2) + (sideXZ * 0.8)
+		-- 4 diem chan nhện tach han ra 4 huong, 3 dot thang noi thang qua tung khop
+		local p0 = bodyCenter + (dirXZ * 2.5)
+		local p1 = bodyCenter + (dirXZ * (CONFIG.SpiderLegSpan * 0.42)) + Vector3.new(0, State.SpiderStanding and 12.0 or 5.5, 0)
+		local p2 = bodyCenter + (dirXZ * (CONFIG.SpiderLegSpan * 0.75)) + Vector3.new(0, State.SpiderStanding and 6.5 or 2.5, 0)
 		local p3 = leg.footPos
-		local hipPeak = (rootPos + (dirXZ * (CONFIG.SpiderLegSpan * 0.45))) + Vector3.new(0, State.SpiderStanding and 9.5 or 4.8, 0)
-		local kneeOut = (rootPos + (dirXZ * (CONFIG.SpiderLegSpan * 0.78))) + Vector3.new(0, State.SpiderStanding and 5.2 or 2.2, 0)
 
-		local joints = { p0, hipPeak, kneeOut, p3 }
+		local joints = { p0, p1, p2, p3 }
 		for sIdx = 1, #leg.segments do
 			local segPart = leg.segments[sIdx]
 			if segPart and segPart.Parent then
-				local a = joints[sIdx]
-				local b = joints[sIdx + 1]
-				local mid = (a + b) * 0.5
-				local segLen = math.max(1.2, (b - a).Magnitude)
-				pcall(function()
-					segPart.Anchored = true
-					segPart.CanCollide = false
-					segPart.Size = Vector3.new(1.8, segLen, 1.2)
-					segPart.CFrame = CFrame.lookAt(mid, b) * CFrame.Angles(math.pi * 0.5, 0, 0)
-				end)
+				orientSegmentBetweenPoints(segPart, joints[sIdx], joints[sIdx + 1], 1.8)
 			end
 		end
 	end
@@ -1726,7 +1731,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	-- Xu ly di chuyen & animation khi da xep 12 thang chan nhen
+	-- Xu ly di chuyen & animation khi da tach 12 thang thanh 4 chan nhen
 	if State.SpiderTransformed then
 		local yaw = 0
 		if root then
@@ -2030,4 +2035,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! 4 chân nhện xòe rộng 4 hướng, không còn gom cục!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! 4 chân nhện tách 4 góc rõ rệt, không túm cục!", 3.5)
