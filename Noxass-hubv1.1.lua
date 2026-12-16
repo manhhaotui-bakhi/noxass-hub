@@ -14,7 +14,7 @@ for _, name in ipairs({ "NoxassHubGui", "NoxassBombEspFolder" }) do
 	end
 end
 
--- =================== CAU HINH V2 (DA SUA 4 LOI) ===================
+-- =================== CAU HINH V2.1 (MUOT - CHONG LAG) ===================
 local CONFIG = {
 	LogoSize = 46,
 	OrbitRadius = 17.5,
@@ -24,14 +24,14 @@ local CONFIG = {
 	HeadOrbitHeight = 7.5,
 	HeadOrbitSpeed = 1.85,
 	DefaultMaxBombs = 100,
-	PullForce = 320,
+	PullForce = 340,
 	FirePower = 1800,
 	ImpactDamageBoost = 20,
-	CatchHandRadius = 9.5,
-	GrabScanInterval = 0.25,
-	EspRefreshInterval = 0.90,
-	WorldScanInterval = 0.25,
-	MaxWorldScan = 65,
+	CatchHandRadius = 10.5,
+	GrabScanInterval = 0.22,
+	EspRefreshInterval = 0.95,
+	WorldScanInterval = 0.30,
+	MaxWorldScan = 55,
 	AvoidRadius = 7.5,
 	AvoidPushSpeed = 18,
 	-- Bom huy diet
@@ -40,7 +40,7 @@ local CONFIG = {
 	DestroyerOrbitSpeed = 5.2,
 	DestroyerConvergeTime = 2.6,
 	DestroyerChaseSpeed = 185,
-	-- Phao quy dao (gom toan bo bom -> xoay tach -> dung 2s -> gom lai trong 1s -> ban)
+	-- Phao quy dao (gom bom -> xoay tach -> dung 2s -> gom lai trong 1s -> ban)
 	OrbitalMinBombs = 1,
 	OrbitalSearchRadius = 280,
 	OrbitalMinRadius = 16.5,
@@ -49,16 +49,17 @@ local CONFIG = {
 	OrbitalHoldDuration = 2.0,
 	OrbitalGatherDuration = 1.0,
 	OrbitalHoverHeight = 15,
-	-- Orbit Aura (chi gom do vat, khong lam bay nguoi choi)
-	OrbitAuraRadius = 70,
-	OrbitAuraSpinSpeed = 3.4,
+	-- Orbit Aura
+	OrbitAuraRadius = 85,
+	OrbitAuraPullRadius = 85,
+	OrbitAuraSpinSpeed = 3.6,
 	OrbitAuraThrowSpeed = 1800,
-	-- Vo Ha Han (khong giat nhan vat; >21 tach & mo rong ra ti)
-	InfinityRadius = 24,
-	InfinityBaseRadius = 12,
+	-- Vo Ha Han (>21 tach & mo rong ra ti)
+	InfinityRadius = 28,
+	InfinityBaseRadius = 12.5,
 	InfinityThreshold = 21,
 	InfinityExpandStep = 0.85,
-	InfinityRepelSpeed = 220,
+	InfinityRepelSpeed = 240,
 	-- Bom nguyen thuy
 	PrimalMinBombs = 1,
 	PrimalAscendDuration = 1.0,
@@ -99,6 +100,7 @@ local State = {
 
 local Bombs = {}
 local CachedLooseParts = {}
+local PlayerCharModels = {}
 local OrbitAngle = 0
 local ActiveConnections = {}
 local EspFolder = Instance.new("Folder")
@@ -138,12 +140,23 @@ local function getCharacterParts()
 	return char, root, head
 end
 
+local function refreshPlayerModelsCache()
+	table.clear(PlayerCharModels)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Character then
+			PlayerCharModels[plr.Character] = true
+		end
+	end
+end
+
 local function isPlayerCharacterPart(part)
 	if not part or not part:IsA("BasePart") then return false end
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr.Character and part:IsDescendantOf(plr.Character) then
+	local cur = part.Parent
+	while cur and cur ~= Workspace do
+		if PlayerCharModels[cur] then
 			return true
 		end
+		cur = cur.Parent
 	end
 	return false
 end
@@ -151,10 +164,8 @@ end
 local function isIgnoredWorldPart(part)
 	if not part or not part:IsA("BasePart") then return true end
 	if part.Anchored then return true end
-	local char = LocalPlayer.Character
-	if char and part:IsDescendantOf(char) then return true end
 	if isPlayerCharacterPart(part) then return true end
-	if part.Size.Magnitude > 25 then return true end
+	if part.Size.Magnitude > 30 then return true end
 	return false
 end
 
@@ -235,7 +246,7 @@ local function resolveProjectilePart(obj, allowHeldInChar)
 	end
 
 	if obj:IsA("Model") or obj:IsA("Tool") then
-		if Players:GetPlayerFromCharacter(obj) then return nil end
+		if PlayerCharModels[obj] then return nil end
 		local nameMatched = matchesProjectileKeyword(obj.Name)
 		if not nameMatched and not allowHeldInChar then return nil end
 		local primary = obj:IsA("Model") and obj.PrimaryPart or nil
@@ -252,20 +263,48 @@ local function resolveProjectilePart(obj, allowHeldInChar)
 	return nil
 end
 
-local function refreshLoosePartCache(rootPos)
-	table.clear(CachedLooseParts)
-	local count = 0
-	for _, desc in ipairs(Workspace:GetDescendants()) do
-		if desc:IsA("BasePart") and not isIgnoredWorldPart(desc) then
-			if (desc.Position - rootPos).Magnitude <= CONFIG.OrbitalSearchRadius then
-				count += 1
-				CachedLooseParts[count] = desc
-				if count >= CONFIG.MaxWorldScan then
-					break
-				end
+local function extractRepresentativePart(obj)
+	if not obj then return nil end
+	if obj:IsA("BasePart") then
+		return not isIgnoredWorldPart(obj) and obj or nil
+	end
+	if obj:IsA("Model") or obj:IsA("Tool") then
+		if PlayerCharModels[obj] then return nil end
+		local primary = obj:IsA("Model") and obj.PrimaryPart or nil
+		if primary and primary:IsA("BasePart") and not isIgnoredWorldPart(primary) then
+			return primary
+		end
+		for _, child in ipairs(obj:GetChildren()) do
+			if child:IsA("BasePart") and not isIgnoredWorldPart(child) then
+				return child
 			end
 		end
 	end
+	return nil
+end
+
+-- Quet nhe theo tung lop de khong lag may
+local function refreshLoosePartCache(rootPos)
+	refreshPlayerModelsCache()
+	table.clear(CachedLooseParts)
+	local count = 0
+	local maxR = math.max(CONFIG.OrbitalSearchRadius, CONFIG.OrbitAuraRadius, CONFIG.InfinityRadius)
+
+	local function tryAddFromContainer(container, depthLeft)
+		if not container or count >= CONFIG.MaxWorldScan then return end
+		for _, obj in ipairs(container:GetChildren()) do
+			if count >= CONFIG.MaxWorldScan then break end
+			local p = extractRepresentativePart(obj)
+			if p and (p.Position - rootPos).Magnitude <= maxR then
+				count += 1
+				CachedLooseParts[count] = p
+			elseif depthLeft > 0 and (obj:IsA("Folder") or obj:IsA("Model")) and not PlayerCharModels[obj] then
+				tryAddFromContainer(obj, depthLeft - 1)
+			end
+		end
+	end
+
+	tryAddFromContainer(Workspace, 1)
 end
 
 local function applyBoostedProjectileVelocity(part, dirUnit, speed)
@@ -276,7 +315,7 @@ local function applyBoostedProjectileVelocity(part, dirUnit, speed)
 	pcall(function()
 		part.CanCollide = true
 		part.AssemblyLinearVelocity = unitDir * speed
-		part.AssemblyAngularVelocity = unitDir * (speed * 0.45 * math.min(mult, 20))
+		part.AssemblyAngularVelocity = unitDir * (speed * 0.4 * math.min(mult, 20))
 	end)
 end
 
@@ -539,9 +578,9 @@ local function moveBombSmooth(part, targetPos, maxSpeed, dodgeVec, gentleCapture
 	local toTarget = targetPos - part.Position
 	local dist = toTarget.Magnitude
 	local desiredVel = Vector3.zero
-	if dist > 0.35 then
-		local capSpeed = gentleCapture and math.min(maxSpeed, 70) or math.min(maxSpeed, 180)
-		local dampSpeed = math.clamp(dist * (gentleCapture and 4.8 or 8.5), 10, capSpeed)
+	if dist > 0.25 then
+		local capSpeed = gentleCapture and math.min(maxSpeed, 85) or math.min(maxSpeed, 210)
+		local dampSpeed = math.clamp(dist * (gentleCapture and 5.5 or 9.5), 14, capSpeed)
 		desiredVel = toTarget.Unit * dampSpeed
 	end
 	if dodgeVec and dodgeVec.Magnitude > 0.01 then
@@ -551,7 +590,7 @@ local function moveBombSmooth(part, targetPos, maxSpeed, dodgeVec, gentleCapture
 		if disableCollide then
 			part.CanCollide = false
 		end
-		local alpha = gentleCapture and 0.25 or 0.45
+		local alpha = gentleCapture and 0.3 or 0.5
 		part.AssemblyLinearVelocity = part.AssemblyLinearVelocity:Lerp(desiredVel, alpha)
 		part.AssemblyAngularVelocity = part.AssemblyAngularVelocity:Lerp(Vector3.zero, alpha)
 	end)
@@ -571,7 +610,6 @@ local function applyCameraState()
 	end)
 end
 
--- Chống bị grab/ragdoll nhẹ nhàng mà không giật nhân vật khi di chuyển
 local function enforceInfinityCharacterSafety()
 	local char, root = getCharacterParts()
 	if not char or not root then return end
@@ -589,7 +627,7 @@ local function enforceInfinityCharacterSafety()
 	end)
 end
 
--- =================== CAC CHUC NANG V2 ===================
+-- =================== CAC CHUC NANG V2.1 ===================
 local function actionKhaiHoa()
 	if #Bombs == 0 then
 		notify("noxass hub v2", "Chưa có bom/dao/lửa trại nào để khai hỏa!", 2.5)
@@ -644,7 +682,6 @@ local function actionBomHuyDiet()
 	notify("noxass hub v2", "🎯 Bom hủy diệt khóa " .. tostring(chosen.Parent.Name) .. "!", 3)
 end
 
--- Phao quy dao: lay toan bo bom -> xoay tach -> dung 2s -> gom lai trong 1s -> ban muc tieu gan tam ngam
 local function actionPhaoQuyDao()
 	if State.OrbitalRunning or State.PrimalRunning then
 		notify("noxass hub v2", "☠️ Chiêu đang chạy!", 2)
@@ -688,7 +725,6 @@ local function actionPhaoQuyDao()
 	notify("noxass hub v2", "☠️ Gom " .. tostring(#OrbitalBombs) .. " bom! Xoay -> dừng 2s -> gom 1s -> bắn!", 3)
 end
 
--- Quăng Orbit vào tâm: CHỈ ném đồ vật rời (không ném người chơi)
 local function actionQuangOrbitAura()
 	local char, root = getCharacterParts()
 	if not char or not root then return end
@@ -743,17 +779,25 @@ end
 
 local function toggleOrbitAura()
 	State.OrbitAuraActive = not State.OrbitAuraActive
-	notify("noxass hub v2", State.OrbitAuraActive and "🌀 Bật Orbit Aura (chỉ đồ vật, không hất người bay)!" or "🌀 Tắt Orbit Aura.", 2.5)
+	local _, root = getCharacterParts()
+	if State.OrbitAuraActive and root then
+		refreshLoosePartCache(root.Position)
+	end
+	notify("noxass hub v2", State.OrbitAuraActive and "🌀 Bật Orbit Aura (gom đồ vật quanh người)!" or "🌀 Tắt Orbit Aura.", 2.5)
 end
 
 local function toggleInfinityMode()
 	State.InfinityActive = not State.InfinityActive
-	notify("noxass hub v2", State.InfinityActive and "🌀 Bật Vô Hạ Hạn (mượt không giật, >21 tách & rộng)!" or "🌀 Tắt Vô Hạ Hạn.", 2.5)
+	local _, root = getCharacterParts()
+	if State.InfinityActive and root then
+		refreshLoosePartCache(root.Position)
+	end
+	notify("noxass hub v2", State.InfinityActive and "🌀 Bật Vô Hạ Hạn (>21 tách & rộng, mượt chống lag)!" or "🌀 Tắt Vô Hạ Hạn.", 2.5)
 end
 
 local function toggleDamage20x()
 	State.Damage20xActive = not State.Damage20xActive
-	notify("noxass hub v2", State.Damage20xActive and "🔥 Bật 20x sát thương & đốt (Bom/Dao/Lửa trại)!" or "🔥 Tắt 20x sát thương & đốt.", 2.5)
+	notify("noxass hub v2", State.Damage20xActive and "🔥 Bật 20x lực Bom/Dao/Lửa trại!" or "🔥 Tắt 20x lực Bom/Dao/Lửa trại.", 2.5)
 end
 
 local function toggleUnlockCam()
@@ -1174,16 +1218,16 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 				local ang = auraSpinAngle + (((idx - 1) / nSpecial) * math.pi * 2)
 				local yOff = 2.5 + ((nSpecial > CONFIG.InfinityThreshold) and (math.sin(idx * 1.4) * ySpread) or 0)
 				local goal = rootPos + Vector3.new(math.cos(ang) * r, yOff, math.sin(ang) * r)
-				moveBombSmooth(item, goal, CONFIG.PullForce * 1.2, Vector3.zero, false, true)
+				moveBombSmooth(item, goal, CONFIG.PullForce * 1.25, Vector3.zero, false, true)
 			end
 		end
 	end
 
-	-- Xu ly Orbit Aura: chi gom do vat roi (khong gom nguoi choi, tat va cham de khong hat nhan vat bay len)
+	-- Xu ly Orbit Aura: gom do vat roi xung quanh nhan vat
 	if State.OrbitAuraActive and not State.OrbitalRunning then
 		local auraTargets = {}
 		for _, p in ipairs(CachedLooseParts) do
-			if p and p.Parent and not p.Anchored and not isPlayerCharacterPart(p) and (p.Position - rootPos).Magnitude <= CONFIG.OrbitAuraRadius then
+			if p and p.Parent and not p.Anchored and not isPlayerCharacterPart(p) and (p.Position - rootPos).Magnitude <= CONFIG.OrbitAuraPullRadius then
 				table.insert(auraTargets, p)
 			end
 		end
@@ -1193,37 +1237,22 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			local auraR = math.max(13, totalAura * 0.45)
 			for idx, item in ipairs(auraTargets) do
 				local ang = -auraSpinAngle + (((idx - 1) / totalAura) * math.pi * 2)
-				local goal = rootPos + Vector3.new(math.cos(ang) * auraR, 3.5, math.sin(ang) * auraR)
-				moveBombSmooth(item, goal, CONFIG.PullForce * 1.15, Vector3.zero, false, true)
+				local goal = rootPos + Vector3.new(math.cos(ang) * auraR, 4.5, math.sin(ang) * auraR)
+				moveBombSmooth(item, goal, CONFIG.PullForce * 1.25, Vector3.zero, false, true)
 			end
 		end
 	end
 
-	-- Tang 20x sat thuong / dot cho Bom, Dao, Lua trai
+	-- Tang xung va cham / quay cho Bom, Dao, Lua trai khi bat 20x (nhip gon tranh lag)
 	if State.Damage20xActive then
 		dmgPulseAccum += dt
-		if dmgPulseAccum >= 0.12 then
+		if dmgPulseAccum >= 0.25 then
 			dmgPulseAccum = 0
 			for _, p in ipairs(CachedLooseParts) do
 				if p and p.Parent and not p.Anchored and isSpecialDamageItem(p) then
-					for _, plr in ipairs(Players:GetPlayers()) do
-						if plr ~= LocalPlayer and plr.Character then
-							local tRoot = plr.Character:FindFirstChild("HumanoidRootPart")
-							if tRoot and (tRoot.Position - p.Position).Magnitude <= 10 then
-								pcall(function()
-									if typeof(firetouchinterest) == "function" then
-										for _ = 1, CONFIG.ImpactDamageBoost do
-											firetouchinterest(p, tRoot, 0)
-											firetouchinterest(p, tRoot, 1)
-										end
-									end
-									local push = tRoot.Position - p.Position
-									if push.Magnitude < 0.1 then push = Vector3.new(0, 1, 0) end
-									p.AssemblyLinearVelocity = push.Unit * 170
-								end)
-							end
-						end
-					end
+					pcall(function()
+						p.AssemblyAngularVelocity = p.AssemblyAngularVelocity + Vector3.new(0, 60, 0)
+					end)
 				end
 			end
 		end
@@ -1345,4 +1374,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	end
 end))
 
-notify("noxass hub v2", "Đã bỏ giới hạn 1000, sửa Vô Hạ Hạn 🌀, Orbit Aura & ném đồ vật!", 3.5)
+notify("noxass hub v2", "Sẵn sàng v2.1! Giảm lag, mượt Orbit Aura, Vô Hạ Hạn 🌀 & Quăng tâm ngắm!", 3.5)
