@@ -72,11 +72,11 @@ local CONFIG = {
 	SpiderRequiredLadders = 12,
 	SpiderLegCount = 4,
 	SpiderSegmentsPerLeg = 3,
-	SpiderLiftHeight = 11.5,
-	SpiderLegSpan = 10.5,
-	SpiderStepHeight = 4.6,
-	SpiderStepSpeed = 10.5,
-	SpiderWalkSpeed = 26,
+	SpiderLiftHeight = 10.5,
+	SpiderLegSpan = 10.0,
+	SpiderStepHeight = 4.4,
+	SpiderStepSpeed = 10.0,
+	SpiderWalkSpeed = 24,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -104,8 +104,8 @@ local State = {
 	OrbitalRunning = false,
 	PrimalRunning = false,
 	SelectedMorph = nil, -- nil | "spider"
-	SpiderTransformed = false, -- true khi da du 12 thang & kich hoat bien hinh
-	SpiderStanding = false, -- true khi bam nhay de dung/vuon len
+	SpiderTransformed = false, -- true khi da xep 12 thang thanh chan nhen (nhan vat van o duoi dat neu chua nhay)
+	SpiderStanding = false, -- true khi bam nhay de nhac chan nhen & nhan vat len cao
 }
 
 local Bombs = {}
@@ -116,8 +116,8 @@ local EspFolder = Instance.new("Folder")
 EspFolder.Name = "NoxassBombEspFolder"
 EspFolder.Parent = CoreGui
 
-local OrbitLaddersInZone = {} -- Danh sach thang dang nam trong vung quy dao
-local MorphedLadders = {} -- 12 thang duoc khoa de ghep chan nhen
+local OrbitLaddersInZone = {}
+local MorphedLadders = {}
 local SpiderLegsData = {}
 local SpiderAnimTime = 0
 
@@ -699,9 +699,12 @@ local function setSpiderCharacterState(transformed, standing)
 	local char, root, _, hum = getCharacterParts()
 	if not char or not root then return end
 
+	local oldBv = root:FindFirstChild("NoxassSpiderLift")
+	if oldBv then
+		pcall(function() oldBv:Destroy() end)
+	end
+
 	if not transformed then
-		local bv = root:FindFirstChild("NoxassSpiderLift")
-		if bv then pcall(function() bv:Destroy() end) end
 		if hum then
 			pcall(function()
 				hum.PlatformStand = false
@@ -714,18 +717,9 @@ local function setSpiderCharacterState(transformed, standing)
 		return
 	end
 
-	local bv = root:FindFirstChild("NoxassSpiderLift")
-	if not bv then
-		bv = Instance.new("BodyVelocity")
-		bv.Name = "NoxassSpiderLift"
-		bv.MaxForce = Vector3.new(0, 1e6, 0)
-		bv.Velocity = Vector3.zero
-		bv.Parent = root
-	end
-
 	if hum then
 		pcall(function()
-			hum.WalkSpeed = standing and CONFIG.SpiderWalkSpeed or 0
+			hum.WalkSpeed = standing and CONFIG.SpiderWalkSpeed or 16
 			hum.JumpPower = standing and 0 or 50
 			hum.JumpHeight = standing and 0 or 7.2
 		end)
@@ -767,12 +761,7 @@ local function activateSpiderMorphWith12Ladders(laddersList)
 		end)
 	end
 
-	-- Keo nhan vat len cao
-	pcall(function()
-		root.CFrame = root.CFrame + Vector3.new(0, CONFIG.SpiderLiftHeight, 0)
-		root.AssemblyLinearVelocity = Vector3.zero
-	end)
-
+	-- Xep san dang chan nhen quanh nguoi, nhan vat van o duoi dat (chua nhac len)
 	local idx = 0
 	for legIdx = 1, CONFIG.SpiderLegCount do
 		local angle = (((legIdx - 1) / CONFIG.SpiderLegCount) * math.pi * 2) + (math.pi / 4)
@@ -781,7 +770,7 @@ local function activateSpiderMorphWith12Ladders(laddersList)
 			idx += 1
 			table.insert(segs, MorphedLadders[idx])
 		end
-		local initFoot = root.Position + Vector3.new(math.cos(angle) * CONFIG.SpiderLegSpan, -CONFIG.SpiderLiftHeight, math.sin(angle) * CONFIG.SpiderLegSpan)
+		local initFoot = root.Position + Vector3.new(math.cos(angle) * CONFIG.SpiderLegSpan, -2.5, math.sin(angle) * CONFIG.SpiderLegSpan)
 		table.insert(SpiderLegsData, {
 			index = legIdx,
 			baseAngle = angle,
@@ -796,10 +785,10 @@ local function activateSpiderMorphWith12Ladders(laddersList)
 	end
 
 	State.SpiderTransformed = true
-	State.SpiderStanding = true
+	State.SpiderStanding = false
 	SpiderAnimTime = 0
-	setSpiderCharacterState(true, true)
-	notify("noxass hub", "Đủ 12 thang! Đã biến hình & kéo lên cao!", 3)
+	setSpiderCharacterState(true, false)
+	notify("noxass hub", "Đã xếp 12 thang thành chân nhện! Bấm Nhảy để nhấc lên.", 3)
 end
 
 local function toggleMorphAction()
@@ -1189,11 +1178,19 @@ trackConnection(UserInputService.InputEnded:Connect(function(input)
 	end
 end))
 
--- Khi da bien hinh chan nhen: bam nhay se vuon chan nhen len cao
+-- Khi da bien hinh chan nhen: bam nhay se nhac chan nhen & nhan vat len cao
 trackConnection(UserInputService.JumpRequest:Connect(function()
-	if State.SpiderTransformed then
-		State.SpiderStanding = not State.SpiderStanding
-		setSpiderCharacterState(true, State.SpiderStanding)
+	if State.SpiderTransformed and not State.SpiderStanding then
+		local _, root = getCharacterParts()
+		State.SpiderStanding = true
+		setSpiderCharacterState(true, true)
+		if root then
+			pcall(function()
+				root.CFrame = root.CFrame + Vector3.new(0, CONFIG.SpiderLiftHeight, 0)
+				root.AssemblyLinearVelocity = Vector3.zero
+			end)
+		end
+		notify("noxass hub", "Đã nhấc chân nhện lên!", 2)
 	end
 end))
 
@@ -1626,7 +1623,7 @@ trackConnection(RunService.RenderStepped:Connect(function()
 	end)
 end))
 
--- =================== ANIMATION DI CHUYEN, DUNG LEN & VUON LEN CHO CHAN NHEN ===================
+-- =================== ANIMATION CHAN NHEN (DUOI DAT -> NHAC LEN KHI NHAY) ===================
 local function updateSpiderLegsAnimation(dt, root, rootPos, moveDir, yaw)
 	if not State.SpiderTransformed or #SpiderLegsData == 0 then return end
 
@@ -1642,11 +1639,10 @@ local function updateSpiderLegsAnimation(dt, root, rootPos, moveDir, yaw)
 	end
 
 	local isMoving = moveDir and moveDir.Magnitude > 0.05
-	SpiderAnimTime += dt * (isMoving and CONFIG.SpiderStepSpeed or 2.6)
+	SpiderAnimTime += dt * (isMoving and CONFIG.SpiderStepSpeed or 2.4)
 
-	local stretchBonus = State.SpiderStanding and 3.6 or 0.0
-	local idleBob = (not isMoving) and (math.sin(SpiderAnimTime) * 0.9) or 0.0
-	local bodyCenter = rootPos + Vector3.new(0, 1.5 + idleBob, 0)
+	local liftHeight = State.SpiderStanding and CONFIG.SpiderLiftHeight or 0.0
+	local bodyCenter = rootPos + Vector3.new(0, State.SpiderStanding and 2.2 or 0.5, 0)
 
 	local avgGroundY = 0
 	local groundSamples = 0
@@ -1654,15 +1650,15 @@ local function updateSpiderLegsAnimation(dt, root, rootPos, moveDir, yaw)
 	for _, leg in ipairs(SpiderLegsData) do
 		local worldAngle = yaw + leg.baseAngle
 		local dirXZ = Vector3.new(math.cos(worldAngle), 0, math.sin(worldAngle))
-		local strideOffset = isMoving and (dirXZ * (math.sin(SpiderAnimTime + leg.phaseOffset) * 3.8)) or Vector3.zero
-		local probeOrigin = rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, 12, 0)
-		local ray = Workspace:Raycast(probeOrigin, Vector3.new(0, -45, 0), params)
-		local groundPos = ray and ray.Position or (rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset - Vector3.new(0, CONFIG.SpiderLiftHeight, 0))
+		local strideOffset = (State.SpiderStanding and isMoving) and (dirXZ * (math.sin(SpiderAnimTime + leg.phaseOffset) * 3.5)) or Vector3.zero
+		local probeOrigin = rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, 10, 0)
+		local ray = Workspace:Raycast(probeOrigin, Vector3.new(0, -35, 0), params)
+		local groundPos = ray and ray.Position or (rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset - Vector3.new(0, 2.5, 0))
 
 		avgGroundY += groundPos.Y
 		groundSamples += 1
 
-		if isMoving then
+		if State.SpiderStanding and isMoving then
 			if (groundPos - leg.nextFootPos).Magnitude > 2.4 and not leg.stepping then
 				leg.stepping = true
 				leg.stepProgress = 0
@@ -1683,14 +1679,12 @@ local function updateSpiderLegsAnimation(dt, root, rootPos, moveDir, yaw)
 		else
 			leg.stepping = false
 			leg.stepProgress = 1
-			local reachLift = math.max(0, math.sin(SpiderAnimTime + leg.phaseOffset)) * (stretchBonus * 0.45)
-			leg.footPos = leg.footPos:Lerp(groundPos + Vector3.new(0, reachLift, 0), math.min(1, dt * 10))
+			leg.footPos = leg.footPos:Lerp(groundPos, math.min(1, dt * 10))
 		end
 
-		-- Ve 3 dot thang ghep chan nhen: khop vai -> khop giua -> khop duoi -> ban chan
-		local p0 = bodyCenter + (dirXZ * 1.6)
+		local p0 = bodyCenter + (dirXZ * 1.4)
 		local p3 = leg.footPos
-		local archLift = Vector3.new(0, (State.SpiderStanding and 6.2 or 3.6) + stretchBonus + idleBob, 0) + (dirXZ * (2.6 + stretchBonus * 0.35))
+		local archLift = Vector3.new(0, State.SpiderStanding and 6.2 or 2.6, 0) + (dirXZ * 2.5)
 		local p1 = p0:Lerp(p3, 0.35) + archLift
 		local p2 = p0:Lerp(p3, 0.70) + (archLift * 0.5)
 
@@ -1711,14 +1705,17 @@ local function updateSpiderLegsAnimation(dt, root, rootPos, moveDir, yaw)
 		end
 	end
 
-	-- Giu nhan vat o tren cao theo do cao chan nhen + vuon len
-	if root and groundSamples > 0 then
-		local bv = root:FindFirstChild("NoxassSpiderLift")
-		if bv then
-			local meanY = avgGroundY / groundSamples
-			local desiredY = meanY + CONFIG.SpiderLiftHeight + (State.SpiderStanding and 4.2 or 0.0) + idleBob
-			local errY = desiredY - root.Position.Y
-			bv.Velocity = Vector3.new(0, math.clamp(errY * 9, -32, 32), 0)
+	-- Chi giu do cao chan nhen khi da bam nhay nhac len (SpiderStanding == true)
+	if State.SpiderStanding and root and groundSamples > 0 then
+		local meanY = avgGroundY / groundSamples
+		local targetY = meanY + liftHeight
+		local curPos = root.Position
+		if math.abs(targetY - curPos.Y) > 0.1 then
+			local nextY = curPos.Y + math.clamp((targetY - curPos.Y) * math.min(1, dt * 10), -2.5, 2.5)
+			pcall(function()
+				root.CFrame = CFrame.new(curPos.X, nextY, curPos.Z) * CFrame.fromEulerAnglesYXZ(0, yaw, 0)
+				root.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+			end)
 		end
 	end
 end
@@ -1745,7 +1742,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	-- Xu ly di chuyen & animation khi da bien hinh Chan nhen
+	-- Xu ly di chuyen & animation khi da xep 12 thang chan nhen
 	if State.SpiderTransformed then
 		local yaw = 0
 		if root then
@@ -1753,7 +1750,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			yaw = math.atan2(-lv.X, -lv.Z)
 		end
 		local flatMove = Vector3.zero
-		if hum and root then
+		if State.SpiderStanding and hum and root then
 			local md = hum.MoveDirection
 			if md.Magnitude > 0.05 then
 				flatMove = Vector3.new(md.X, 0, md.Z).Unit
@@ -2051,4 +2048,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Đặt 12 thang vào vùng quỹ đạo để biến hình!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Bấm Biến hóa sẽ xếp chân nhện dưới đất, bấm Nhảy mới nhấc lên!", 3.5)
