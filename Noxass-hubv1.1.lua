@@ -68,15 +68,15 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Bien hinh Chan nhen 12 thang (4 chan x 3 dot xoe rong 4 huong)
+	-- Bien hinh Chan nhen 12 thang (4 chan x 3 dot giong video)
 	SpiderRequiredLadders = 12,
 	SpiderLegCount = 4,
 	SpiderSegmentsPerLeg = 3,
-	SpiderLiftHeight = 12.0,
-	SpiderLegSpan = 22.0,
-	SpiderStepHeight = 5.0,
-	SpiderStepSpeed = 10.0,
-	SpiderWalkSpeed = 24,
+	SpiderLiftHeight = 11.0,
+	SpiderLegSpan = 19.0,
+	SpiderStepHeight = 5.5,
+	SpiderStepSpeed = 9.0,
+	SpiderWalkSpeed = 22,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -104,7 +104,7 @@ local State = {
 	OrbitalRunning = false,
 	PrimalRunning = false,
 	SelectedMorph = nil, -- nil | "spider"
-	SpiderTransformed = false, -- true khi da xep 12 thang thanh 4 chan nhen xoe rong
+	SpiderTransformed = false, -- true khi da xep 12 thang thanh 4 chan nhen
 	SpiderStanding = false, -- true khi bam nhay de nhac chan nhen & nhan vat len
 }
 
@@ -655,7 +655,7 @@ local function applyCameraState()
 	end)
 end
 
--- =================== DEM THANG TRONG VUNG QUY DAO & 4 CHAN NHEN TACH RONG ===================
+-- =================== DEM THANG TRONG VUNG QUY DAO & CHAN NHEN DUNG VOM ===================
 local function isPartInOrbitZone(part, rootPos)
 	if not part or not part.Parent or not rootPos then return false end
 	local pos = part.Position
@@ -762,7 +762,7 @@ local function activateSpiderMorphWith12Ladders(laddersList)
 		end)
 	end
 
-	-- Tach 4 chan nhen xoe 4 goc cheo (45, 135, 225, 315 do), moi chan 3 dot thang
+	-- Tach 4 chan nhện xòe 4 góc (45, 135, 225, 315 độ), mỗi chân 3 đốt thang
 	local idx = 0
 	for legIdx = 1, CONFIG.SpiderLegCount do
 		local angle = (((legIdx - 1) / CONFIG.SpiderLegCount) * math.pi * 2) + (math.pi * 0.25)
@@ -790,7 +790,7 @@ local function activateSpiderMorphWith12Ladders(laddersList)
 	State.SpiderStanding = false
 	SpiderAnimTime = 0
 	setSpiderCharacterState(true, false)
-	notify("noxass hub", "Đã tách 4 chân nhện xòe rộng! Bấm Nhảy để nhấc lên.", 3)
+	notify("noxass hub", "Đã xếp 4 chân nhện! Bấm Nhảy để nhấc lên.", 3)
 end
 
 local function toggleMorphAction()
@@ -1188,7 +1188,7 @@ trackConnection(UserInputService.JumpRequest:Connect(function()
 		setSpiderCharacterState(true, true)
 		if root then
 			pcall(function()
-				root.AssemblyLinearVelocity = Vector3.new(0, 34, 0)
+				root.AssemblyLinearVelocity = Vector3.new(0, 32, 0)
 			end)
 		end
 		notify("noxass hub", "Đã nhấc chân nhện lên!", 2)
@@ -1624,18 +1624,18 @@ trackConnection(RunService.RenderStepped:Connect(function()
 	end)
 end))
 
--- =================== 4 CHAN NHEN TACH RONG & KEODAI DUNG THEO KHOP ===================
-local function orientSegmentBetweenPoints(part, a, b, thickness)
+-- =================== 4 CHAN NHEN DANG VOM CAO GIONG VIDEO ===================
+local function placeSegmentBetween(part, a, b, width, depth)
 	local delta = b - a
-	local dist = math.max(1.5, delta.Magnitude)
+	local len = math.max(1.0, delta.Magnitude)
 	local mid = (a + b) * 0.5
-	local dir = delta.Magnitude > 0.001 and delta.Unit or Vector3.new(0, -1, 0)
-	-- CFrame.lookAt co truc -Z huong tu mid -> b; xoay +90 do quanh X de truc +Y huong tu a -> b
-	local cf = CFrame.lookAt(mid, mid + dir) * CFrame.Angles(math.pi * 0.5, 0, 0)
+	local lookCf = CFrame.lookAt(mid, b)
+	-- Xoay quanh truc X 90 do de truc Y (chieu dai thang) noi thang tu a den b
+	local cf = lookCf * CFrame.Angles(math.pi * 0.5, 0, 0)
 	pcall(function()
 		part.Anchored = true
 		part.CanCollide = false
-		part.Size = Vector3.new(thickness, dist, thickness)
+		part.Size = Vector3.new(width, len, depth)
 		part.CFrame = cf
 	end)
 end
@@ -1655,22 +1655,22 @@ local function updateSpiderLegsAnimation(dt, root, rootPos, moveDir, yaw)
 	end
 
 	local isMoving = moveDir and moveDir.Magnitude > 0.05
-	SpiderAnimTime += dt * (isMoving and CONFIG.SpiderStepSpeed or 2.2)
+	SpiderAnimTime += dt * (isMoving and CONFIG.SpiderStepSpeed or 2.0)
 
-	local bodyCenter = rootPos + Vector3.new(0, State.SpiderStanding and 3.5 or 0.2, 0)
+	-- Diem goc tren cao quanh nguoi (dang vom nhện)
+	local topHub = rootPos + Vector3.new(0, State.SpiderStanding and 4.0 or 1.2, 0)
 
 	for _, leg in ipairs(SpiderLegsData) do
-		-- 4 chan tach 4 goc co dinh + xoay nhe theo huong nhin
-		local worldAngle = leg.baseAngle + (yaw * 0.35)
+		local worldAngle = leg.baseAngle + (yaw * 0.4)
 		local dirXZ = Vector3.new(math.cos(worldAngle), 0, math.sin(worldAngle))
 
-		local strideOffset = (State.SpiderStanding and isMoving) and (dirXZ * (math.sin(SpiderAnimTime + leg.phaseOffset) * 5.0)) or Vector3.zero
-		local probeOrigin = rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, 14, 0)
-		local ray = Workspace:Raycast(probeOrigin, Vector3.new(0, -45, 0), params)
+		local strideOffset = (State.SpiderStanding and isMoving) and (dirXZ * (math.sin(SpiderAnimTime + leg.phaseOffset) * 4.5)) or Vector3.zero
+		local probeOrigin = rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, 16, 0)
+		local ray = Workspace:Raycast(probeOrigin, Vector3.new(0, -50, 0), params)
 		local groundPos = ray and ray.Position or (rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, -2.5, 0))
 
 		if State.SpiderStanding and isMoving then
-			if (groundPos - leg.nextFootPos).Magnitude > 2.6 and not leg.stepping then
+			if (groundPos - leg.nextFootPos).Magnitude > 2.5 and not leg.stepping then
 				leg.stepping = true
 				leg.stepProgress = 0
 				leg.prevFootPos = leg.footPos
@@ -1693,17 +1693,17 @@ local function updateSpiderLegsAnimation(dt, root, rootPos, moveDir, yaw)
 			leg.footPos = leg.footPos:Lerp(groundPos, math.min(1, dt * 10))
 		end
 
-		-- 4 diem chan nhện tach han ra 4 huong, 3 dot thang noi thang qua tung khop
-		local p0 = bodyCenter + (dirXZ * 2.5)
-		local p1 = bodyCenter + (dirXZ * (CONFIG.SpiderLegSpan * 0.42)) + Vector3.new(0, State.SpiderStanding and 12.0 or 5.5, 0)
-		local p2 = bodyCenter + (dirXZ * (CONFIG.SpiderLegSpan * 0.75)) + Vector3.new(0, State.SpiderStanding and 6.5 or 2.5, 0)
+		-- Khop 3 dot giong dang vom nhện trong video: len dinh cao -> gap khuyu ra ngoai -> ha xuong dat
+		local p0 = topHub + (dirXZ * 1.4)
+		local p1 = rootPos + (dirXZ * (CONFIG.SpiderLegSpan * 0.40)) + Vector3.new(0, State.SpiderStanding and 18.0 or 12.5, 0)
+		local p2 = rootPos + (dirXZ * (CONFIG.SpiderLegSpan * 0.82)) + Vector3.new(0, State.SpiderStanding and 11.0 or 6.5, 0)
 		local p3 = leg.footPos
 
 		local joints = { p0, p1, p2, p3 }
 		for sIdx = 1, #leg.segments do
 			local segPart = leg.segments[sIdx]
 			if segPart and segPart.Parent then
-				orientSegmentBetweenPoints(segPart, joints[sIdx], joints[sIdx + 1], 1.8)
+				placeSegmentBetween(segPart, joints[sIdx], joints[sIdx + 1], 1.7, 1.3)
 			end
 		end
 	end
@@ -2035,4 +2035,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! 4 chân nhện tách 4 góc rõ rệt, không túm cục!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Dáng 4 chân vòm 3 đốt giống video!", 3.5)
