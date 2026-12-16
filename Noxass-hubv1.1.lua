@@ -57,21 +57,23 @@ local CONFIG = {
 	PrimalEndOrbitRadius = 1.2,
 	PrimalOrbitAboveSpeed = 6.5,
 	PrimalStrikeSpeed = 1400,
-	-- Dieu khien bom
-	BombControlMoveSpeed = 28,
-	BombControlVerticalSpeed = 22,
+	-- Dieu khien bom + Cam theo bom
+	BombControlMoveSpeed = 30,
+	BombControlVerticalSpeed = 24,
+	BombCamBackDist = 14,
+	BombCamHeight = 5,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
 	Theme = {
-		BgDark = Color3.fromRGB(24, 26, 30),
-		BgCard = Color3.fromRGB(34, 37, 42),
-		BgBtn = Color3.fromRGB(46, 50, 56),
-		BorderGray = Color3.fromRGB(95, 100, 108),
-		BorderLightGray = Color3.fromRGB(168, 173, 181),
-		TextMain = Color3.fromRGB(238, 241, 245),
-		TextSub = Color3.fromRGB(165, 170, 178),
-		ActiveGray = Color3.fromRGB(122, 128, 138),
+		BgDark = Color3.fromRGB(20, 22, 26),
+		BgCard = Color3.fromRGB(30, 33, 38),
+		BgBtn = Color3.fromRGB(42, 46, 52),
+		BorderGray = Color3.fromRGB(90, 96, 106),
+		BorderLightGray = Color3.fromRGB(165, 172, 182),
+		TextMain = Color3.fromRGB(242, 245, 248),
+		TextSub = Color3.fromRGB(165, 172, 182),
+		ActiveGray = Color3.fromRGB(88, 128, 96),
 		PinkEsp = Color3.fromRGB(255, 105, 180),
 	}
 }
@@ -88,6 +90,7 @@ local State = {
 }
 
 local Bombs = {}
+local LockedFromOrbit = {}
 local OrbitAngle = 0
 local ActiveConnections = {}
 local EspFolder = Instance.new("Folder")
@@ -110,6 +113,7 @@ local PrimalTargetRoot = nil
 -- Bien Dieu khien bom
 local ControlledBombPart = nil
 local ControlledBombPos = nil
+local ControlledBombYaw = 0
 local MoveHold = {
 	Forward = false,
 	Backward = false,
@@ -434,6 +438,7 @@ end
 
 local function addBomb(part, headOrbit)
 	if not part or not part.Parent or isIgnoredWorldPart(part) then return nil end
+	if LockedFromOrbit[part] then return nil end
 	local existing = getBombEntry(part)
 	if existing then
 		if headOrbit then
@@ -465,7 +470,7 @@ local function getGrabbedBombsOnly()
 	if not char then return found end
 
 	local function push(p)
-		if p and not seen[p] then
+		if p and not seen[p] and not LockedFromOrbit[p] then
 			seen[p] = true
 			table.insert(found, p)
 		end
@@ -504,6 +509,7 @@ end
 
 local function moveBombSmooth(part, targetPos, maxSpeed, dodgeVec, gentleCapture)
 	if not part or not part.Parent or part.Anchored then return end
+	if LockedFromOrbit[part] then return end
 	local toTarget = targetPos - part.Position
 	local dist = toTarget.Magnitude
 	local desiredVel = Vector3.zero
@@ -551,7 +557,17 @@ local function createOrbitalHoverVel()
 end
 
 local function applyCameraState()
+	if State.BombControlActive then return end
 	pcall(function()
+		local cam = Workspace.CurrentCamera
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if cam then
+			cam.CameraType = Enum.CameraType.Custom
+			if hum then
+				cam.CameraSubject = hum
+			end
+		end
 		if State.UnlockCamActive then
 			LocalPlayer.CameraMode = Enum.CameraMode.Classic
 			LocalPlayer.CameraMinZoomDistance = 4
@@ -629,10 +645,12 @@ LogoButton.Name = "NoxassLogoButton"
 LogoButton.Size = UDim2.new(0, CONFIG.LogoSize, 0, CONFIG.LogoSize)
 LogoButton.Position = UDim2.new(0, 16, 0.35, 0)
 LogoButton.BackgroundColor3 = CONFIG.Theme.BgCard
-LogoButton.Text = "🔪"
-LogoButton.TextSize = 22
+LogoButton.BackgroundTransparency = 0
+LogoButton.Text = "NH"
+LogoButton.TextSize = 15
 LogoButton.Font = Enum.Font.GothamBold
 LogoButton.TextColor3 = CONFIG.Theme.TextMain
+LogoButton.TextTransparency = 0
 LogoButton.Parent = ScreenGui
 addCorner(LogoButton, CONFIG.LogoSize / 2)
 addStroke(LogoButton, 2, true)
@@ -642,6 +660,7 @@ MainFrame.Name = "MainMenuFrame"
 MainFrame.Size = UDim2.new(0, 245, 0, 235)
 MainFrame.Position = UDim2.new(0, 72, 0.14, 0)
 MainFrame.BackgroundColor3 = CONFIG.Theme.BgDark
+MainFrame.BackgroundTransparency = 0
 MainFrame.Visible = false
 MainFrame.Active = true
 MainFrame.Parent = ScreenGui
@@ -651,6 +670,7 @@ addStroke(MainFrame, 1.8, false)
 local HeaderFrame = Instance.new("Frame")
 HeaderFrame.Size = UDim2.new(1, 0, 0, 42)
 HeaderFrame.BackgroundColor3 = CONFIG.Theme.BgCard
+HeaderFrame.BackgroundTransparency = 0
 HeaderFrame.BorderSizePixel = 0
 HeaderFrame.Parent = MainFrame
 addCorner(HeaderFrame, 14)
@@ -661,8 +681,9 @@ local TitleLabel = Instance.new("TextLabel")
 TitleLabel.Size = UDim2.new(1, -44, 0, 19)
 TitleLabel.Position = UDim2.new(0, 12, 0, 4)
 TitleLabel.BackgroundTransparency = 1
-TitleLabel.Text = "🔪 noxass hub"
+TitleLabel.Text = "noxass hub"
 TitleLabel.TextColor3 = CONFIG.Theme.TextMain
+TitleLabel.TextTransparency = 0
 TitleLabel.TextSize = 14
 TitleLabel.Font = Enum.Font.GothamBold
 TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -674,6 +695,7 @@ VersionLabel.Position = UDim2.new(0, 13, 0, 23)
 VersionLabel.BackgroundTransparency = 1
 VersionLabel.Text = "v2"
 VersionLabel.TextColor3 = CONFIG.Theme.TextSub
+VersionLabel.TextTransparency = 0
 VersionLabel.TextSize = 10
 VersionLabel.Font = Enum.Font.GothamMedium
 VersionLabel.TextXAlignment = Enum.TextXAlignment.Left
@@ -683,8 +705,10 @@ local CloseBtn = Instance.new("TextButton")
 CloseBtn.Size = UDim2.new(0, 28, 0, 28)
 CloseBtn.Position = UDim2.new(1, -35, 0.5, -14)
 CloseBtn.BackgroundColor3 = CONFIG.Theme.BgBtn
-CloseBtn.Text = "✕"
+CloseBtn.BackgroundTransparency = 0
+CloseBtn.Text = "X"
 CloseBtn.TextColor3 = CONFIG.Theme.TextMain
+CloseBtn.TextTransparency = 0
 CloseBtn.TextSize = 13
 CloseBtn.Font = Enum.Font.GothamBold
 CloseBtn.Parent = HeaderFrame
@@ -727,15 +751,15 @@ ControlGui.Parent = CoreGui
 
 local LeftPad = Instance.new("Frame")
 LeftPad.Name = "LeftMovePad"
-LeftPad.Size = UDim2.new(0, 176, 0, 176)
-LeftPad.Position = UDim2.new(0.03, 0, 0.52, 0)
+LeftPad.Size = UDim2.new(0, 180, 0, 176)
+LeftPad.Position = UDim2.new(0.03, 0, 0.50, 0)
 LeftPad.BackgroundTransparency = 1
 LeftPad.Parent = ControlGui
 
 local RightPad = Instance.new("Frame")
 RightPad.Name = "RightActionPad"
-RightPad.Size = UDim2.new(0, 150, 0, 176)
-RightPad.Position = UDim2.new(0.76, 0, 0.52, 0)
+RightPad.Size = UDim2.new(0, 156, 0, 176)
+RightPad.Position = UDim2.new(0.75, 0, 0.50, 0)
 RightPad.BackgroundTransparency = 1
 RightPad.Parent = ControlGui
 
@@ -747,6 +771,7 @@ local function makePadButton(parent, text, pos, size, bgColor, holdKey)
 	b.BackgroundTransparency = 0.25
 	b.Text = text
 	b.TextColor3 = Color3.fromRGB(245, 248, 252)
+	b.TextTransparency = 0
 	b.TextSize = 13
 	b.Font = Enum.Font.GothamBold
 	b.Parent = parent
@@ -770,35 +795,59 @@ local function makePadButton(parent, text, pos, size, bgColor, holdKey)
 end
 
 -- Ben trai: Thang, Lui, Trai, Phai
-makePadButton(LeftPad, "⬆️ Thẳng", UDim2.new(0.33, 0, 0.02, 0), UDim2.new(0, 56, 0, 50), Color3.fromRGB(38, 44, 56), "Forward")
-makePadButton(LeftPad, "⬇️ Lùi", UDim2.new(0.33, 0, 0.68, 0), UDim2.new(0, 56, 0, 50), Color3.fromRGB(38, 44, 56), "Backward")
-makePadButton(LeftPad, "⬅️ Trái", UDim2.new(0.01, 0, 0.35, 0), UDim2.new(0, 56, 0, 50), Color3.fromRGB(38, 44, 56), "Left")
-makePadButton(LeftPad, "➡️ Phải", UDim2.new(0.65, 0, 0.35, 0), UDim2.new(0, 56, 0, 50), Color3.fromRGB(38, 44, 56), "Right")
+makePadButton(LeftPad, "Thẳng", UDim2.new(0.33, 0, 0.02, 0), UDim2.new(0, 58, 0, 50), Color3.fromRGB(38, 44, 56), "Forward")
+makePadButton(LeftPad, "Lùi", UDim2.new(0.33, 0, 0.68, 0), UDim2.new(0, 58, 0, 50), Color3.fromRGB(38, 44, 56), "Backward")
+makePadButton(LeftPad, "Trái", UDim2.new(0.01, 0, 0.35, 0), UDim2.new(0, 58, 0, 50), Color3.fromRGB(38, 44, 56), "Left")
+makePadButton(LeftPad, "Phải", UDim2.new(0.65, 0, 0.35, 0), UDim2.new(0, 58, 0, 50), Color3.fromRGB(38, 44, 56), "Right")
 
 -- Ben phai: Len, Xuong, Khai hoa
-makePadButton(RightPad, "🔼 Lên", UDim2.new(0.05, 0, 0.02, 0), UDim2.new(0, 66, 0, 44), Color3.fromRGB(45, 95, 130), "Up")
-makePadButton(RightPad, "🔽 Xuống", UDim2.new(0.52, 0, 0.02, 0), UDim2.new(0, 66, 0, 44), Color3.fromRGB(45, 95, 130), "Down")
-local btnControlFire = makePadButton(RightPad, "🔥 KHAI HỎA", UDim2.new(0.05, 0, 0.36, 0), UDim2.new(0, 136, 0, 54), Color3.fromRGB(175, 58, 58), nil)
+makePadButton(RightPad, "Lên", UDim2.new(0.04, 0, 0.02, 0), UDim2.new(0, 70, 0, 44), Color3.fromRGB(45, 95, 130), "Up")
+makePadButton(RightPad, "Xuống", UDim2.new(0.52, 0, 0.02, 0), UDim2.new(0, 70, 0, 44), Color3.fromRGB(45, 95, 130), "Down")
+local btnControlFire = makePadButton(RightPad, "KHAI HỎA", UDim2.new(0.04, 0, 0.36, 0), UDim2.new(0, 144, 0, 54), Color3.fromRGB(175, 58, 58), nil)
 
--- An mo UI khac khi dang dieu khien bom
+local refreshCallbacks = {}
+
 local function applyControlUiDim(dimmed)
-	local function dimInstance(inst, isDim)
-		pcall(function()
-			if inst:IsA("GuiObject") then
-				if inst:IsDescendantOf(ControlGui) or inst == ControlGui then return end
-				inst.BackgroundTransparency = isDim and 0.88 or (inst == MainFrame and 0 or 0.15)
-				if inst:IsA("TextLabel") or inst:IsA("TextButton") then
-					inst.TextTransparency = isDim and 0.85 or 0
-				elseif inst:IsA("ImageLabel") or inst:IsA("ImageButton") then
-					inst.ImageTransparency = isDim and 0.85 or 0
+	if not dimmed then
+		LogoButton.BackgroundTransparency = 0
+		LogoButton.TextTransparency = 0
+		MainFrame.BackgroundTransparency = 0
+		HeaderFrame.BackgroundTransparency = 0
+		TitleLabel.TextTransparency = 0
+		VersionLabel.TextTransparency = 0
+		CloseBtn.BackgroundTransparency = 0
+		CloseBtn.TextTransparency = 0
+		for _, child in ipairs(ListHolder:GetChildren()) do
+			if child:IsA("TextButton") then
+				child.BackgroundTransparency = 0
+				for _, sub in ipairs(child:GetChildren()) do
+					if sub:IsA("TextLabel") then
+						sub.TextTransparency = 0
+					end
 				end
 			end
-		end)
-		for _, child in ipairs(inst:GetChildren()) do
-			dimInstance(child, isDim)
+		end
+		for _, fn in ipairs(refreshCallbacks) do fn() end
+	else
+		LogoButton.BackgroundTransparency = 0.9
+		LogoButton.TextTransparency = 0.88
+		MainFrame.BackgroundTransparency = 0.92
+		HeaderFrame.BackgroundTransparency = 0.92
+		TitleLabel.TextTransparency = 0.88
+		VersionLabel.TextTransparency = 0.88
+		CloseBtn.BackgroundTransparency = 0.92
+		CloseBtn.TextTransparency = 0.88
+		for _, child in ipairs(ListHolder:GetChildren()) do
+			if child:IsA("TextButton") then
+				child.BackgroundTransparency = 0.92
+				for _, sub in ipairs(child:GetChildren()) do
+					if sub:IsA("TextLabel") then
+						sub.TextTransparency = 0.88
+					end
+				end
+			end
 		end
 	end
-	dimInstance(ScreenGui, dimmed)
 end
 
 local function resetMoveHold()
@@ -812,7 +861,16 @@ end
 
 local function exitBombControl(fireNow)
 	local bomb = ControlledBombPart
-	local aimDir = select(2, getCrosshairAimData())
+	local cam = Workspace.CurrentCamera
+	local yaw = ControlledBombYaw
+	local fireDir = Vector3.new(-math.sin(yaw), 0.12, -math.cos(yaw)).Unit
+
+	if cam then
+		local look = cam.CFrame.LookVector
+		if look.Magnitude > 0.05 then
+			fireDir = look.Unit
+		end
+	end
 
 	State.BombControlActive = false
 	ControlledBombPart = nil
@@ -820,13 +878,18 @@ local function exitBombControl(fireNow)
 	resetMoveHold()
 	ControlGui.Enabled = false
 	applyControlUiDim(false)
+	applyCameraState()
+
+	if bomb then
+		LockedFromOrbit[bomb] = nil
+	end
 
 	if bomb and bomb.Parent and not bomb.Anchored then
 		if fireNow then
 			pcall(function()
 				bomb.CanCollide = true
-				bomb.AssemblyLinearVelocity = aimDir.Unit * CONFIG.FirePower
-				bomb.AssemblyAngularVelocity = aimDir.Unit * 60
+				bomb.AssemblyLinearVelocity = fireDir * CONFIG.FirePower
+				bomb.AssemblyAngularVelocity = fireDir * 70
 				if typeof(firetouchinterest) == "function" then
 					for _, plr in ipairs(Players:GetPlayers()) do
 						if plr ~= LocalPlayer and plr.Character then
@@ -839,7 +902,7 @@ local function exitBombControl(fireNow)
 					end
 				end
 			end)
-			notify("noxass hub", "🔥 Đã khai hỏa & thoát điều khiển bom!", 2.5)
+			notify("noxass hub", "Đã khai hỏa & thoát điều khiển bom!", 2.5)
 		else
 			notify("noxass hub", "Đã thoát điều khiển bom.", 2)
 		end
@@ -860,14 +923,14 @@ local function findGrabbedOrNearbyBomb()
 	if not centerPos then return nil end
 	for _, entry in ipairs(Bombs) do
 		if entry.part and entry.part.Parent and not entry.part.Anchored then
-			if (entry.part.Position - centerPos).Magnitude <= 14 then
+			if (entry.part.Position - centerPos).Magnitude <= 15 then
 				return entry.part
 			end
 		end
 	end
 	for _, obj in ipairs(Workspace:GetChildren()) do
 		local p = resolveProjectilePart(obj, false)
-		if p and (p.Position - centerPos).Magnitude <= 12 then
+		if p and (p.Position - centerPos).Magnitude <= 13 then
 			return p
 		end
 	end
@@ -881,18 +944,29 @@ local function actionDieuKhienBom()
 	end
 	local bomb = findGrabbedOrNearbyBomb()
 	if not bomb or not bomb.Parent or bomb.Anchored then
-		notify("noxass hub", "💣 Hãy grab vào quả bom trước rồi bấm Điều khiển bom!", 2.5)
+		notify("noxass hub", "Hãy grab vào quả bom trước rồi bấm Điều khiển bom!", 2.5)
 		return
 	end
 
 	removeBombEntry(bomb)
+	LockedFromOrbit[bomb] = true
 	ControlledBombPart = bomb
 	ControlledBombPos = bomb.Position
+
+	local cam = Workspace.CurrentCamera
+	if cam then
+		local lv = cam.CFrame.LookVector
+		ControlledBombYaw = math.atan2(-lv.X, -lv.Z)
+		cam.CameraType = Enum.CameraType.Scriptable
+	else
+		ControlledBombYaw = 0
+	end
+
 	State.BombControlActive = true
 	resetMoveHold()
 	ControlGui.Enabled = true
 	applyControlUiDim(true)
-	notify("noxass hub", "💣 Đang điều khiển bom! Thả grab để bom lơ lửng & lái tới chỗ muốn bắn.", 3)
+	notify("noxass hub", "Đang điều khiển bom! Thả grab để bom lơ lửng & lái tới chỗ bắn.", 3)
 end
 
 -- =================== CAC CHUC NANG ===================
@@ -918,7 +992,7 @@ local function actionKhaiHoa()
 			fired += 1
 		end
 	end
-	notify("noxass hub", "🔥 Khai hỏa " .. tostring(fired) .. " đạn (x10 sát thương)!", 2.5)
+	notify("noxass hub", "Khai hỏa " .. tostring(fired) .. " đạn!", 2.5)
 end
 
 local function toggleNapBom()
@@ -927,21 +1001,23 @@ local function toggleNapBom()
 		for _, b in ipairs(getGrabbedBombsOnly()) do
 			addBomb(b, true)
 		end
-		notify("noxass hub", "👍 Bật Nạp bom/dao/lửa trại!", 2.5)
+		notify("noxass hub", "Bật Nạp bom/dao/lửa trại!", 2.5)
 	else
-		notify("noxass hub", "👍 Tắt Nạp bom.", 2.5)
+		notify("noxass hub", "Tắt Nạp bom.", 2.5)
 	end
 end
 
 local function actionBomHuyDiet()
 	local valid = {}
 	for _, entry in ipairs(Bombs) do
-		if entry.part and entry.part.Parent and not entry.part.Anchored then table.insert(valid, entry) end
+		if entry.part and entry.part.Parent and not entry.part.Anchored and not LockedFromOrbit[entry.part] then
+			table.insert(valid, entry)
+		end
 	end
-	if #valid == 0 then notify("noxass hub", "🎯 Cần nạp bom/dao/lửa trại trước!", 2.5); return end
+	if #valid == 0 then notify("noxass hub", "Cần nạp bom/dao/lửa trại trước!", 2.5); return end
 	local targets = getOtherPlayerRoots(CONFIG.DestroyerMaxSearchDist)
 	if #targets == 0 then targets = getOtherPlayerRoots(nil) end
-	if #targets == 0 then notify("noxass hub", "🎯 Không tìm thấy người chơi khác!", 2.5); return end
+	if #targets == 0 then notify("noxass hub", "Không tìm thấy người chơi khác!", 2.5); return end
 	local chosen = findPlayerClosestToCrosshair() or targets[1]
 	for idx, entry in ipairs(valid) do
 		entry.headOrbit = false
@@ -951,20 +1027,22 @@ local function actionBomHuyDiet()
 		entry.slotTotal = #valid
 		entry.phase = 0
 	end
-	notify("noxass hub", "🎯 Bom hủy diệt khóa " .. tostring(chosen.Parent.Name) .. " (xong dao/lửa tự về)!", 3)
+	notify("noxass hub", "Bom hủy diệt khóa " .. tostring(chosen.Parent.Name) .. "!", 3)
 end
 
 local function actionPhaoQuyDao()
 	if State.OrbitalRunning or State.PrimalRunning then
-		notify("noxass hub", "☠️ Chiêu đang chạy!", 2)
+		notify("noxass hub", "Chiêu đang chạy!", 2)
 		return
 	end
 	local valid = {}
 	for _, entry in ipairs(Bombs) do
-		if entry.part and entry.part.Parent and not entry.part.Anchored then table.insert(valid, entry) end
+		if entry.part and entry.part.Parent and not entry.part.Anchored and not LockedFromOrbit[entry.part] then
+			table.insert(valid, entry)
+		end
 	end
 	if #valid < CONFIG.OrbitalMinBombs then
-		notify("noxass hub", "☠️ Cần ít nhất 1 quả/dao/lửa trại!", 2.5)
+		notify("noxass hub", "Cần ít nhất 1 quả/dao/lửa trại!", 2.5)
 		return
 	end
 	local char, root = getCharacterParts()
@@ -986,25 +1064,27 @@ local function actionPhaoQuyDao()
 		entry.phase = 0
 	end
 
-	notify("noxass hub", "☠️ Pháo quỹ đạo: bay lên -> gom & xoay -> phóng mục tiêu!", 3)
+	notify("noxass hub", "Pháo quỹ đạo đang chạy!", 3)
 end
 
 local function actionBomNguyenThuy()
 	if State.OrbitalRunning or State.PrimalRunning then
-		notify("noxass hub", "🤓 Chiêu đang chạy!", 2)
+		notify("noxass hub", "Chiêu đang chạy!", 2)
 		return
 	end
 	local valid = {}
 	for _, entry in ipairs(Bombs) do
-		if entry.part and entry.part.Parent and not entry.part.Anchored then table.insert(valid, entry) end
+		if entry.part and entry.part.Parent and not entry.part.Anchored and not LockedFromOrbit[entry.part] then
+			table.insert(valid, entry)
+		end
 	end
 	if #valid < CONFIG.PrimalMinBombs then
-		notify("noxass hub", "🤓 Cần ít nhất 1 quả/dao/lửa trại!", 2.5)
+		notify("noxass hub", "Cần ít nhất 1 quả/dao/lửa trại!", 2.5)
 		return
 	end
 	local targetRoot = findPlayerClosestToCrosshair() or getOtherPlayerRoots(nil)[1]
 	if not targetRoot then
-		notify("noxass hub", "🤓 Không tìm thấy mục tiêu nào!", 2.5)
+		notify("noxass hub", "Không tìm thấy mục tiêu nào!", 2.5)
 		return
 	end
 	PrimalTargetRoot = targetRoot
@@ -1018,23 +1098,22 @@ local function actionBomNguyenThuy()
 		entry.slotTotal = #valid
 		entry.phase = 0
 	end
-	notify("noxass hub", "🤓 Bom nguyên thủy khóa " .. tostring(targetRoot.Parent.Name) .. " (xong dao/lửa tự về)!", 3)
+	notify("noxass hub", "Bom nguyên thủy khóa " .. tostring(targetRoot.Parent.Name) .. "!", 3)
 end
 
 local function toggleUnlockCam()
 	State.UnlockCamActive = not State.UnlockCamActive
 	applyCameraState()
-	notify("noxass hub", State.UnlockCamActive and "📷 Đã bật Unlock cam." or "📷 Đã tắt Unlock cam.", 2.5)
+	notify("noxass hub", State.UnlockCamActive and "Đã bật Unlock cam." or "Đã tắt Unlock cam.", 2.5)
 end
 
 -- =================== TAO NUT MENU ===================
-local refreshCallbacks = {}
-
 local function makeButton(order, text, isToggle, getActiveFn, onClickFn)
 	local btn = Instance.new("TextButton")
 	btn.LayoutOrder = order
 	btn.Size = UDim2.new(1, 0, 0, 35)
 	btn.BackgroundColor3 = CONFIG.Theme.BgBtn
+	btn.BackgroundTransparency = 0
 	btn.Text = ""
 	btn.AutoButtonColor = false
 	btn.Parent = ListHolder
@@ -1047,6 +1126,7 @@ local function makeButton(order, text, isToggle, getActiveFn, onClickFn)
 	label.BackgroundTransparency = 1
 	label.Text = text
 	label.TextColor3 = CONFIG.Theme.TextMain
+	label.TextTransparency = 0
 	label.TextSize = 13
 	label.Font = Enum.Font.GothamSemibold
 	label.TextXAlignment = Enum.TextXAlignment.Left
@@ -1060,6 +1140,7 @@ local function makeButton(order, text, isToggle, getActiveFn, onClickFn)
 		badge.BackgroundTransparency = 1
 		badge.Text = "OFF"
 		badge.TextColor3 = CONFIG.Theme.TextSub
+		badge.TextTransparency = 0
 		badge.TextSize = 12
 		badge.Font = Enum.Font.GothamBold
 		badge.TextXAlignment = Enum.TextXAlignment.Right
@@ -1067,6 +1148,7 @@ local function makeButton(order, text, isToggle, getActiveFn, onClickFn)
 	end
 
 	local function refresh()
+		if State.BombControlActive then return end
 		if isToggle and getActiveFn then
 			local active = getActiveFn()
 			if active then
@@ -1099,14 +1181,14 @@ local function makeButton(order, text, isToggle, getActiveFn, onClickFn)
 	return refresh
 end
 
-makeButton(1, "Khai hỏa 🔥", false, nil, actionKhaiHoa)
-makeButton(2, "Nạp bom 👍", true, function() return State.NapBomActive end, toggleNapBom)
-makeButton(3, "ESP bom 🩷", true, function() return State.EspBombActive end, toggleEspBomb)
-makeButton(4, "Bom hủy diệt 🎯", false, nil, actionBomHuyDiet)
-makeButton(5, "Pháo quỹ đạo ☠️", false, nil, actionPhaoQuyDao)
-makeButton(6, "Bom nguyên thủy 🤓", false, nil, actionBomNguyenThuy)
-makeButton(7, "Điều khiển bom 💣", true, function() return State.BombControlActive end, actionDieuKhienBom)
-makeButton(8, "Unlock cam 📷", true, function() return State.UnlockCamActive end, toggleUnlockCam)
+makeButton(1, "Khai hỏa", false, nil, actionKhaiHoa)
+makeButton(2, "Nạp bom", true, function() return State.NapBomActive end, toggleNapBom)
+makeButton(3, "ESP bom", true, function() return State.EspBombActive end, toggleEspBomb)
+makeButton(4, "Bom hủy diệt", false, nil, actionBomHuyDiet)
+makeButton(5, "Pháo quỹ đạo", false, nil, actionPhaoQuyDao)
+makeButton(6, "Bom nguyên thủy", false, nil, actionBomNguyenThuy)
+makeButton(7, "Điều khiển bom", true, function() return State.BombControlActive end, actionDieuKhienBom)
+makeButton(8, "Unlock cam", true, function() return State.UnlockCamActive end, toggleUnlockCam)
 
 LogoButton.MouseButton1Click:Connect(function()
 	if State.BombControlActive then return end
@@ -1131,31 +1213,35 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	local headPos = (head and head.Position) or (rootPos + Vector3.new(0, 2.2, 0))
 	local farAimPoint, currentAimDir = getCrosshairAimData()
 
-	-- Xu ly Dieu khien bom: bom lo lung & di chuyen theo nut Thang/Lui/Trai/Phai/Len/Xuong
+	-- Xu ly Dieu khien bom + Cam di theo bom
 	if State.BombControlActive then
 		if not ControlledBombPart or not ControlledBombPart.Parent or ControlledBombPart.Anchored then
 			exitBombControl(false)
 			for _, fn in ipairs(refreshCallbacks) do fn() end
 		else
+			removeBombEntry(ControlledBombPart)
+			LockedFromOrbit[ControlledBombPart] = true
+
 			if not ControlledBombPos then
 				ControlledBombPos = ControlledBombPart.Position
 			end
 
-			local cam = Workspace.CurrentCamera
-			local lookFlat = cam and Vector3.new(cam.CFrame.LookVector.X, 0, cam.CFrame.LookVector.Z) or Vector3.new(0, 0, -1)
-			if lookFlat.Magnitude < 0.05 then lookFlat = Vector3.new(0, 0, -1) end
-			lookFlat = lookFlat.Unit
-			local rightFlat = lookFlat:Cross(Vector3.new(0, 1, 0)).Unit
-
-			local moveDir = Vector3.zero
-			if MoveHold.Forward then moveDir += lookFlat end
-			if MoveHold.Backward then moveDir -= lookFlat end
-			if MoveHold.Right then moveDir += rightFlat end
-			if MoveHold.Left then moveDir -= rightFlat end
-			if moveDir.Magnitude > 0.01 then
-				ControlledBombPos += moveDir.Unit * CONFIG.BombControlMoveSpeed * dt
+			if MoveHold.Left then
+				ControlledBombYaw += 1.6 * dt
+			end
+			if MoveHold.Right then
+				ControlledBombYaw -= 1.6 * dt
 			end
 
+			local forwardFlat = Vector3.new(-math.sin(ControlledBombYaw), 0, -math.cos(ControlledBombYaw)).Unit
+			local rightFlat = Vector3.new(math.cos(ControlledBombYaw), 0, -math.sin(ControlledBombYaw)).Unit
+
+			if MoveHold.Forward then
+				ControlledBombPos += forwardFlat * CONFIG.BombControlMoveSpeed * dt
+			end
+			if MoveHold.Backward then
+				ControlledBombPos -= forwardFlat * CONFIG.BombControlMoveSpeed * dt
+			end
 			if MoveHold.Up then
 				ControlledBombPos += Vector3.new(0, CONFIG.BombControlVerticalSpeed * dt, 0)
 			end
@@ -1166,13 +1252,23 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			local delta = ControlledBombPos - ControlledBombPart.Position
 			pcall(function()
 				ControlledBombPart.CanCollide = false
-				ControlledBombPart.AssemblyLinearVelocity = delta * 14
+				ControlledBombPart.AssemblyLinearVelocity = delta * 15
 				ControlledBombPart.AssemblyAngularVelocity = Vector3.zero
 			end)
+
+			local cam = Workspace.CurrentCamera
+			if cam then
+				local camPos = ControlledBombPos - (forwardFlat * CONFIG.BombCamBackDist) + Vector3.new(0, CONFIG.BombCamHeight, 0)
+				local lookTarget = ControlledBombPos + (forwardFlat * 16) + Vector3.new(0, 1, 0)
+				pcall(function()
+					cam.CameraType = Enum.CameraType.Scriptable
+					cam.CFrame = CFrame.lookAt(camPos, lookTarget)
+				end)
+			end
 		end
 	end
 
-	if State.UnlockCamActive then
+	if State.UnlockCamActive and not State.BombControlActive then
 		pcall(function()
 			if LocalPlayer.CameraMode ~= Enum.CameraMode.Classic then
 				LocalPlayer.CameraMode = Enum.CameraMode.Classic
@@ -1195,7 +1291,9 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	if State.NapBomActive and grabScanAccum >= CONFIG.GrabScanInterval then
 		grabScanAccum = 0
 		for _, b in ipairs(getGrabbedBombsOnly()) do
-			if not getBombEntry(b) then addBomb(b, true) end
+			if not getBombEntry(b) and not LockedFromOrbit[b] then
+				addBomb(b, true)
+			end
 		end
 	end
 
@@ -1230,7 +1328,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		if OrbitalTimer >= CONFIG.OrbitalTotalDuration then
 			local targetPos = (OrbitalTargetRoot and OrbitalTargetRoot.Parent and OrbitalTargetRoot.Position) or farAimPoint
 			for _, entry in ipairs(Bombs) do
-				if entry.mode == "orbital" and entry.part and entry.part.Parent and not entry.part.Anchored then
+				if entry.mode == "orbital" and entry.part and entry.part.Parent and not entry.part.Anchored and not LockedFromOrbit[entry.part] then
 					local delta = targetPos - entry.part.Position
 					local dir = delta.Magnitude > 0.2 and delta.Unit or currentAimDir
 					entry.mode = "fire"
@@ -1241,7 +1339,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			clearOrbitalMover()
 			State.OrbitalRunning = false
 			OrbitalTargetRoot = nil
-			notify("noxass hub", "☠️ Pháo quỹ đạo đã phóng vào mục tiêu!", 2)
+			notify("noxass hub", "Pháo quỹ đạo đã phóng vào mục tiêu!", 2)
 		end
 	end
 
@@ -1254,7 +1352,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		local diveStart = ascendEnd + CONFIG.PrimalOrbitAboveDuration
 		if PrimalTimer >= diveStart then
 			for _, entry in ipairs(Bombs) do
-				if (entry.mode == "primal_ascend" or entry.mode == "primal_orbit_above") and entry.part and entry.part.Parent and not entry.part.Anchored then
+				if (entry.mode == "primal_ascend" or entry.mode == "primal_orbit_above") and entry.part and entry.part.Parent and not entry.part.Anchored and not LockedFromOrbit[entry.part] then
 					entry.mode = "primal_track_strike"
 					entry.phase = 0
 					entry.aimTargetPart = PrimalTargetRoot
@@ -1263,7 +1361,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			State.PrimalRunning = false
 		elseif PrimalTimer >= ascendEnd then
 			for _, entry in ipairs(Bombs) do
-				if entry.mode == "primal_ascend" then
+				if entry.mode == "primal_ascend" and not LockedFromOrbit[entry.part] then
 					entry.mode = "primal_orbit_above"
 					entry.aimTargetPart = PrimalTargetRoot
 				end
@@ -1276,7 +1374,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	for i = total, 1, -1 do
 		local entry = Bombs[i]
 		local part = entry.part
-		if not part or not part.Parent or part.Anchored then
+		if not part or not part.Parent or part.Anchored or LockedFromOrbit[part] then
 			table.remove(Bombs, i)
 		else
 			if entry.captureGrace and entry.captureGrace > 0 then
@@ -1287,7 +1385,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			for j = 1, total do
 				if i ~= j then
 					local other = Bombs[j]
-					if other and other.part and other.part.Parent and not other.part.Anchored then
+					if other and other.part and other.part.Parent and not other.part.Anchored and not LockedFromOrbit[other.part] then
 						local diff = part.Position - other.part.Position
 						local d = diff.Magnitude
 						if d < CONFIG.AvoidRadius then
@@ -1395,6 +1493,7 @@ end))
 
 trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	Bombs = {}
+	table.clear(LockedFromOrbit)
 	State.OrbitalRunning = false
 	State.PrimalRunning = false
 	OrbitalTargetRoot = nil
@@ -1404,9 +1503,7 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 		exitBombControl(false)
 	end
 	for _, fn in ipairs(refreshCallbacks) do fn() end
-	if State.UnlockCamActive then
-		task.delay(0.25, applyCameraState)
-	end
+	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Đã bỏ Orbit/20x/Vô Hạ Hạn & thêm Điều khiển bom 💣!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Đã sửa màu UI, khóa quỹ đạo khi lái & cam theo bom!", 3.5)
