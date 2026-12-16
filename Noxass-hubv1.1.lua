@@ -59,6 +59,7 @@ local CONFIG = {
 	PrimalStrikeSpeed = 1400,
 	-- Dieu khien bom + Cam theo bom
 	BombControlMoveSpeed = 30,
+	BombControlStrafeSpeed = 28,
 	BombControlVerticalSpeed = 24,
 	BombCamBackDist = 14,
 	BombCamHeight = 5,
@@ -328,10 +329,10 @@ local function toggleEspBomb()
 	State.EspBombActive = not State.EspBombActive
 	if State.EspBombActive then
 		refreshEspPinkBorders()
-		notify("noxass hub", "🩷 Bật ESP viền hồng!", 2.5)
+		notify("noxass hub", "Bật ESP viền hồng!", 2.5)
 	else
 		clearEspVisuals()
-		notify("noxass hub", "🩷 Tắt ESP.", 2.5)
+		notify("noxass hub", "Tắt ESP.", 2.5)
 	end
 end
 
@@ -741,7 +742,7 @@ Layout.FillDirection = Enum.FillDirection.Vertical
 Layout.SortOrder = Enum.SortOrder.LayoutOrder
 Layout.Parent = ListHolder
 
--- UI Dieu khien bom (Ben trai: Thang, Lui, Trai, Phai | Ben phai: Len, Xuong, Khai hoa)
+-- UI Dieu khien bom (Ben trai: Thang, Lui, Xich Trai, Xich Phai | Ben phai: Len, Xuong, Khai hoa)
 local ControlGui = Instance.new("ScreenGui")
 ControlGui.Name = "NoxassBombControlGui"
 ControlGui.ResetOnSpawn = false
@@ -794,7 +795,7 @@ local function makePadButton(parent, text, pos, size, bgColor, holdKey)
 	return b
 end
 
--- Ben trai: Thang, Lui, Trai, Phai
+-- Ben trai: Thang, Lui, Trai (xich trai), Phai (xich phai)
 makePadButton(LeftPad, "Thẳng", UDim2.new(0.33, 0, 0.02, 0), UDim2.new(0, 58, 0, 50), Color3.fromRGB(38, 44, 56), "Forward")
 makePadButton(LeftPad, "Lùi", UDim2.new(0.33, 0, 0.68, 0), UDim2.new(0, 58, 0, 50), Color3.fromRGB(38, 44, 56), "Backward")
 makePadButton(LeftPad, "Trái", UDim2.new(0.01, 0, 0.35, 0), UDim2.new(0, 58, 0, 50), Color3.fromRGB(38, 44, 56), "Left")
@@ -1213,7 +1214,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	local headPos = (head and head.Position) or (rootPos + Vector3.new(0, 2.2, 0))
 	local farAimPoint, currentAimDir = getCrosshairAimData()
 
-	-- Xu ly Dieu khien bom + Cam di theo bom
+	-- Xu ly Dieu khien bom: xich trai/phai, thang/lui, len/xuong + Cam luon di theo bom
 	if State.BombControlActive then
 		if not ControlledBombPart or not ControlledBombPart.Parent or ControlledBombPart.Anchored then
 			exitBombControl(false)
@@ -1224,13 +1225,8 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 
 			if not ControlledBombPos then
 				ControlledBombPos = ControlledBombPart.Position
-			end
-
-			if MoveHold.Left then
-				ControlledBombYaw += 1.6 * dt
-			end
-			if MoveHold.Right then
-				ControlledBombYaw -= 1.6 * dt
+			elseif (ControlledBombPart.Position - ControlledBombPos).Magnitude > 14 then
+				ControlledBombPos = ControlledBombPart.Position
 			end
 
 			local forwardFlat = Vector3.new(-math.sin(ControlledBombYaw), 0, -math.cos(ControlledBombYaw)).Unit
@@ -1242,6 +1238,13 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			if MoveHold.Backward then
 				ControlledBombPos -= forwardFlat * CONFIG.BombControlMoveSpeed * dt
 			end
+			-- Trai / Phai: xich ngang sang trai va sang phai
+			if MoveHold.Left then
+				ControlledBombPos -= rightFlat * CONFIG.BombControlStrafeSpeed * dt
+			end
+			if MoveHold.Right then
+				ControlledBombPos += rightFlat * CONFIG.BombControlStrafeSpeed * dt
+			end
 			if MoveHold.Up then
 				ControlledBombPos += Vector3.new(0, CONFIG.BombControlVerticalSpeed * dt, 0)
 			end
@@ -1252,7 +1255,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			local delta = ControlledBombPos - ControlledBombPart.Position
 			pcall(function()
 				ControlledBombPart.CanCollide = false
-				ControlledBombPart.AssemblyLinearVelocity = delta * 15
+				ControlledBombPart.AssemblyLinearVelocity = delta * 16
 				ControlledBombPart.AssemblyAngularVelocity = Vector3.zero
 			end)
 
@@ -1261,7 +1264,9 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 				local camPos = ControlledBombPos - (forwardFlat * CONFIG.BombCamBackDist) + Vector3.new(0, CONFIG.BombCamHeight, 0)
 				local lookTarget = ControlledBombPos + (forwardFlat * 16) + Vector3.new(0, 1, 0)
 				pcall(function()
-					cam.CameraType = Enum.CameraType.Scriptable
+					if cam.CameraType ~= Enum.CameraType.Scriptable then
+						cam.CameraType = Enum.CameraType.Scriptable
+					end
 					cam.CFrame = CFrame.lookAt(camPos, lookTarget)
 				end)
 			end
@@ -1506,4 +1511,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Đã sửa màu UI, khóa quỹ đạo khi lái & cam theo bom!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Cam luôn đi theo bom & nút Trái/Phải xịch ngang!", 3.5)
