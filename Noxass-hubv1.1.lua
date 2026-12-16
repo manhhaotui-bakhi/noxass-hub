@@ -57,12 +57,13 @@ local CONFIG = {
 	PrimalEndOrbitRadius = 1.2,
 	PrimalOrbitAboveSpeed = 6.5,
 	PrimalStrikeSpeed = 1400,
-	-- Dieu khien bom + Cam theo bom
+	-- Dieu khien bom + Vuot cam theo bom
 	BombControlMoveSpeed = 30,
 	BombControlStrafeSpeed = 28,
 	BombControlVerticalSpeed = 24,
-	BombCamBackDist = 14,
-	BombCamHeight = 5,
+	BombCamDist = 15,
+	BombSwipeSensitivityX = 0.0065,
+	BombSwipeSensitivityY = 0.0055,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -115,6 +116,10 @@ local PrimalTargetRoot = nil
 local ControlledBombPart = nil
 local ControlledBombPos = nil
 local ControlledBombYaw = 0
+local ControlledBombPitch = -0.22
+local ActiveButtonInputs = {}
+local CamSwipeInput = nil
+local LastCamSwipePos = Vector2.zero
 local MoveHold = {
 	Forward = false,
 	Backward = false,
@@ -598,7 +603,7 @@ local function makeDraggable(dragHandle, targetFrame)
 	end)
 
 	dragHandle.InputChanged:Connect(function(input)
-		if input == dragInput and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) and dragging then
+		if input == dragInput and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) and dragging then
 			local delta = input.Position - dragStart
 			targetFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 		end
@@ -779,18 +784,23 @@ local function makePadButton(parent, text, pos, size, bgColor, holdKey)
 	addCorner(b, 10)
 	addStroke(b, 1.4, true)
 
-	if holdKey then
-		b.InputBegan:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+	b.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			ActiveButtonInputs[input] = true
+			if holdKey then
 				MoveHold[holdKey] = true
 			end
-		end)
-		b.InputEnded:Connect(function(input)
-			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		end
+	end)
+
+	b.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			ActiveButtonInputs[input] = nil
+			if holdKey then
 				MoveHold[holdKey] = false
 			end
-		end)
-	end
+		end
+	end)
 
 	return b
 end
@@ -805,6 +815,36 @@ makePadButton(LeftPad, "Phải", UDim2.new(0.65, 0, 0.35, 0), UDim2.new(0, 58, 0
 makePadButton(RightPad, "Lên", UDim2.new(0.04, 0, 0.02, 0), UDim2.new(0, 70, 0, 44), Color3.fromRGB(45, 95, 130), "Up")
 makePadButton(RightPad, "Xuống", UDim2.new(0.52, 0, 0.02, 0), UDim2.new(0, 70, 0, 44), Color3.fromRGB(45, 95, 130), "Down")
 local btnControlFire = makePadButton(RightPad, "KHAI HỎA", UDim2.new(0.04, 0, 0.36, 0), UDim2.new(0, 144, 0, 54), Color3.fromRGB(175, 58, 58), nil)
+
+-- Vuot man hinh de doi huong cam khi dang dieu khien bom
+trackConnection(UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if not State.BombControlActive then return end
+	if ActiveButtonInputs[input] then return end
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton2 or (input.UserInputType == Enum.UserInputType.MouseButton1 and not gameProcessed) then
+		if not CamSwipeInput then
+			CamSwipeInput = input
+			LastCamSwipePos = Vector2.new(input.Position.X, input.Position.Y)
+		end
+	end
+end))
+
+trackConnection(UserInputService.InputChanged:Connect(function(input)
+	if not State.BombControlActive then return end
+	if input == CamSwipeInput and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+		local curPos = Vector2.new(input.Position.X, input.Position.Y)
+		local delta = curPos - LastCamSwipePos
+		LastCamSwipePos = curPos
+		ControlledBombYaw -= delta.X * CONFIG.BombSwipeSensitivityX
+		ControlledBombPitch = math.clamp(ControlledBombPitch - (delta.Y * CONFIG.BombSwipeSensitivityY), -1.15, 0.85)
+	end
+end))
+
+trackConnection(UserInputService.InputEnded:Connect(function(input)
+	ActiveButtonInputs[input] = nil
+	if input == CamSwipeInput then
+		CamSwipeInput = nil
+	end
+end))
 
 local refreshCallbacks = {}
 
@@ -858,20 +898,18 @@ local function resetMoveHold()
 	MoveHold.Right = false
 	MoveHold.Up = false
 	MoveHold.Down = false
+	table.clear(ActiveButtonInputs)
+	CamSwipeInput = nil
+end
+
+local function getBombLookVector()
+	local cf = CFrame.fromEulerAnglesYXZ(ControlledBombPitch, ControlledBombYaw, 0)
+	return cf.LookVector.Unit
 end
 
 local function exitBombControl(fireNow)
 	local bomb = ControlledBombPart
-	local cam = Workspace.CurrentCamera
-	local yaw = ControlledBombYaw
-	local fireDir = Vector3.new(-math.sin(yaw), 0.12, -math.cos(yaw)).Unit
-
-	if cam then
-		local look = cam.CFrame.LookVector
-		if look.Magnitude > 0.05 then
-			fireDir = look.Unit
-		end
-	end
+	local fireDir = getBombLookVector()
 
 	State.BombControlActive = false
 	ControlledBombPart = nil
@@ -958,16 +996,18 @@ local function actionDieuKhienBom()
 	if cam then
 		local lv = cam.CFrame.LookVector
 		ControlledBombYaw = math.atan2(-lv.X, -lv.Z)
+		ControlledBombPitch = math.clamp(math.asin(math.clamp(lv.Y, -0.9, 0.9)), -1.15, 0.85)
 		cam.CameraType = Enum.CameraType.Scriptable
 	else
 		ControlledBombYaw = 0
+		ControlledBombPitch = -0.22
 	end
 
 	State.BombControlActive = true
 	resetMoveHold()
 	ControlGui.Enabled = true
 	applyControlUiDim(true)
-	notify("noxass hub", "Đang điều khiển bom! Thả grab để bom lơ lửng & lái tới chỗ bắn.", 3)
+	notify("noxass hub", "Đang điều khiển bom! Vuốt màn hình để đổi hướng cam & bấm nút để lái.", 3)
 end
 
 -- =================== CAC CHUC NANG ===================
@@ -1202,6 +1242,27 @@ CloseBtn.MouseButton1Click:Connect(function()
 	MainFrame.Visible = false
 end)
 
+-- =================== VONG LAP CAMERA RENDERSTEPPED ===================
+trackConnection(RunService.RenderStepped:Connect(function()
+	if not State.BombControlActive then return end
+	if not ControlledBombPart or not ControlledBombPart.Parent then return end
+
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+
+	local targetPos = ControlledBombPos or ControlledBombPart.Position
+	local lookDir = getBombLookVector()
+	local camPos = targetPos - (lookDir * CONFIG.BombCamDist) + Vector3.new(0, 2.2, 0)
+	local lookTarget = targetPos + (lookDir * 18)
+
+	pcall(function()
+		if cam.CameraType ~= Enum.CameraType.Scriptable then
+			cam.CameraType = Enum.CameraType.Scriptable
+		end
+		cam.CFrame = CFrame.lookAt(camPos, lookTarget)
+	end)
+end))
+
 -- =================== VONG LAP CHINH ===================
 local grabScanAccum = 0
 local espScanAccum = 0
@@ -1214,7 +1275,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	local headPos = (head and head.Position) or (rootPos + Vector3.new(0, 2.2, 0))
 	local farAimPoint, currentAimDir = getCrosshairAimData()
 
-	-- Xu ly Dieu khien bom: xich trai/phai, thang/lui, len/xuong + Cam luon di theo bom
+	-- Xu ly Dieu khien bom: di chuyen theo huong vuot cam + xich trai/phai
 	if State.BombControlActive then
 		if not ControlledBombPart or not ControlledBombPart.Parent or ControlledBombPart.Anchored then
 			exitBombControl(false)
@@ -1238,7 +1299,6 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 			if MoveHold.Backward then
 				ControlledBombPos -= forwardFlat * CONFIG.BombControlMoveSpeed * dt
 			end
-			-- Trai / Phai: xich ngang sang trai va sang phai
 			if MoveHold.Left then
 				ControlledBombPos -= rightFlat * CONFIG.BombControlStrafeSpeed * dt
 			end
@@ -1258,18 +1318,6 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 				ControlledBombPart.AssemblyLinearVelocity = delta * 16
 				ControlledBombPart.AssemblyAngularVelocity = Vector3.zero
 			end)
-
-			local cam = Workspace.CurrentCamera
-			if cam then
-				local camPos = ControlledBombPos - (forwardFlat * CONFIG.BombCamBackDist) + Vector3.new(0, CONFIG.BombCamHeight, 0)
-				local lookTarget = ControlledBombPos + (forwardFlat * 16) + Vector3.new(0, 1, 0)
-				pcall(function()
-					if cam.CameraType ~= Enum.CameraType.Scriptable then
-						cam.CameraType = Enum.CameraType.Scriptable
-					end
-					cam.CFrame = CFrame.lookAt(camPos, lookTarget)
-				end)
-			end
 		end
 	end
 
@@ -1511,4 +1559,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Cam luôn đi theo bom & nút Trái/Phải xịch ngang!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Vuốt màn hình để đổi hướng cam khi lái bom!", 3.5)
