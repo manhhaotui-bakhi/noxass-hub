@@ -64,9 +64,9 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Quet 200 stud moi 1.5s + thang thang net + loc hop khu vuc
-	SpiderScanInterval = 1.5,
-	SpiderScanRadius = 200.0,
+	-- Quet 100 stud moi 2s + thang thang net + loc hop khu vuc
+	SpiderScanInterval = 2.0,
+	SpiderScanRadius = 100.0,
 	LegOffsetForward = 3.6,
 	LegOffsetSide = 3.2,
 	LegBottomLift = -1.2,
@@ -110,7 +110,7 @@ local EspFolder = Instance.new("Folder")
 EspFolder.Name = "NoxassBombEspFolder"
 EspFolder.Parent = CoreGui
 
-local NearbyLadders200 = {}
+local NearbyLadders100 = {}
 local SpiderScanAccum = 0
 local FirstLegLadderPart = nil
 local FirstLegLadderScope = nil
@@ -672,8 +672,8 @@ local function applyCameraState()
 	end)
 end
 
--- =================== QUET 200 STUD MOI 1.5S & THANG THANG NET + LOC HOP KHU VUC ===================
-local function scanLaddersIn200Studs(rootPos)
+-- =================== QUET 100 STUD MOI 2S & THANG THANG NET + LOC HOP KHU VUC ===================
+local function scanLaddersIn100Studs(rootPos)
 	local found = {}
 	local seen = {}
 	if not rootPos then return found end
@@ -724,6 +724,9 @@ local function prepareLadderForMorph(part)
 			end)
 		end
 	end
+	if part:IsA("BasePart") then
+		pcall(function() part.Anchored = true end)
+	end
 end
 
 local function getLadderLength(part, scope)
@@ -739,35 +742,43 @@ local function getLadderLength(part, scope)
 	if part and part:IsA("BasePart") then
 		lenY = math.max(lenY, part.Size.X, part.Size.Y, part.Size.Z)
 	end
-	return lenY
+	return math.max(lenY, 4)
 end
 
--- Dung thang thang net (it be cong) & thanh ngang doi dien nhan vat
+-- Dung thang thang net & quay cac thanh ngang doi dien mat nguoi choi/camera
 local function computeUprightLadderCFrame(rootPos, yaw, part, scope)
 	local forwardXZ = Vector3.new(-math.sin(yaw), 0, -math.cos(yaw)).Unit
 	local rightXZ = Vector3.new(math.cos(yaw), 0, -math.sin(yaw)).Unit
 
-	local outDirXZ = ((rightXZ * 0.75) + (forwardXZ * 0.66)).Unit
+	local outDirXZ = ((rightXZ * 0.72) + (forwardXZ * 0.69)).Unit
 	local legUp = ((Vector3.new(0, 1, 0) * math.cos(CONFIG.DiagonalOutAngle)) + (outDirXZ * math.sin(CONFIG.DiagonalOutAngle))).Unit
 
-	local toPlayerXZ = Vector3.new(-forwardXZ.X, 0, -forwardXZ.Z).Unit
-	local ladderFront = toPlayerXZ - (legUp * legUp:Dot(toPlayerXZ))
-	if ladderFront.Magnitude < 0.05 then
-		ladderFront = rightXZ
+	local faceToPlayer = Vector3.new(-outDirXZ.X, 0, -outDirXZ.Z)
+	if faceToPlayer.Magnitude < 0.05 then
+		faceToPlayer = -forwardXZ
 	else
-		ladderFront = ladderFront.Unit
+		faceToPlayer = faceToPlayer.Unit
 	end
 
-	local rungAxis = legUp:Cross(ladderFront).Unit
+	local lookDir = (faceToPlayer - legUp * legUp:Dot(faceToPlayer))
+	if lookDir.Magnitude < 0.05 then
+		lookDir = forwardXZ
+	else
+		lookDir = lookDir.Unit
+	end
+
+	local rungAxis = lookDir:Cross(legUp).Unit
+	local actualUp = rungAxis:Cross(lookDir).Unit
+	local backVec = -lookDir
 
 	local lenY = getLadderLength(part, scope)
 	local bottomPos = rootPos
 		+ (forwardXZ * CONFIG.LegOffsetForward)
 		+ (rightXZ * CONFIG.LegOffsetSide)
 		+ Vector3.new(0, CONFIG.LegBottomLift, 0)
-	local centerPos = bottomPos + (legUp * (lenY * 0.5))
+	local centerPos = bottomPos + (actualUp * (lenY * 0.5))
 
-	return CFrame.fromMatrix(centerPos, rungAxis, legUp, -ladderFront)
+	return CFrame.fromMatrix(centerPos, rungAxis, actualUp, backVec)
 end
 
 local function applyLadderCFrameDirect(part, scope, cf)
@@ -816,6 +827,11 @@ local function releaseFirstLegSegment()
 
 	if part then
 		LockedFromOrbit[part] = nil
+		pcall(function()
+			if part:IsA("BasePart") then
+				part.Anchored = false
+			end
+		end)
 	end
 	if scope then
 		for _, desc in ipairs(scope:GetDescendants()) do
@@ -844,13 +860,13 @@ local function toggleFirstLegMorph()
 
 	local _, root = getCharacterParts()
 	if not root then return end
-	local in200 = scanLaddersIn200Studs(root.Position)
-	if #in200 == 0 then
-		notify("noxass hub", "Không có thang nào trong vùng 200 stud!", 2.5)
+	local in100 = scanLaddersIn100Studs(root.Position)
+	if #in100 == 0 then
+		notify("noxass hub", "Không có thang nào trong vùng 100 stud!", 2.5)
 		return
 	end
 
-	FirstLegLadderPart = in200[1]
+	FirstLegLadderPart = in100[1]
 	FirstLegLadderScope = getLadderScope(FirstLegLadderPart)
 	LockedFromOrbit[FirstLegLadderPart] = true
 	removeBombEntry(FirstLegLadderPart)
@@ -870,7 +886,7 @@ local function toggleFirstLegMorph()
 	local yaw = math.atan2(-lv.X, -lv.Z)
 	CurrentLegCf = computeUprightLadderCFrame(root.Position, yaw, FirstLegLadderPart, FirstLegLadderScope)
 	updateFirstLegSmooth(root.Position, yaw)
-	notify("noxass hub", "Đã bẻ thẳng thang & lọc bỏ ô khu vực!", 2.5)
+	notify("noxass hub", "Đã bẻ thẳng thang & quay bậc thang đối diện!", 2.5)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -1097,8 +1113,8 @@ SpiderOptionBtn.MouseButton1Click:Connect(function()
 	MorphPickerFrame.Visible = false
 	MorphActionBtn.Visible = true
 	local _, root = getCharacterParts()
-	NearbyLadders200 = scanLaddersIn200Studs(root and root.Position)
-	notify("noxass hub", "Đã chọn Chân nhện! Quét 200 stud mỗi 1.5s.", 2.5)
+	NearbyLadders100 = scanLaddersIn100Studs(root and root.Position)
+	notify("noxass hub", "Đã chọn Chân nhện! Quét 100 stud mỗi 2s.", 2.5)
 end)
 
 MorphActionBtn.MouseButton1Click:Connect(function()
@@ -1641,12 +1657,12 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	local headPos = (head and head.Position) or (rootPos + Vector3.new(0, 2.2, 0))
 	local farAimPoint, currentAimDir = getCrosshairAimData()
 
-	-- Quet 200 stud moi 1.5s
+	-- Quet 100 stud moi 2s
 	if State.SelectedMorph == "spider" then
 		SpiderScanAccum += dt
 		if SpiderScanAccum >= CONFIG.SpiderScanInterval then
 			SpiderScanAccum = 0
-			NearbyLadders200 = scanLaddersIn200Studs(rootPos)
+			NearbyLadders100 = scanLaddersIn100Studs(rootPos)
 		end
 	end
 
@@ -1945,4 +1961,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Thang thẳng nét & bỏ qua ô khu vực!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Quét 100 stud/2s & thang thẳng nét!", 3.5)
