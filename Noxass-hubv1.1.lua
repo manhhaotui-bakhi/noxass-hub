@@ -64,12 +64,13 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Quet 200 stud moi 1.5s + quay thanh ngang doi dien + day cuoi cham nhan vat
+	-- Quet 200 stud moi 1.5s + tach khoi nhan vat + quay cheo giong dot dau tien trg vid
 	SpiderScanInterval = 1.5,
 	SpiderScanRadius = 200.0,
-	FrontDistance = 1.8,
-	BaseHeight = -1.2,
-	DiagonalTiltAngle = math.rad(16),
+	LegOffsetForward = 5.5,
+	LegOffsetSide = 4.2,
+	LegBottomLift = 0.2,
+	DiagonalOutAngle = math.rad(34),
 	LegSmoothLerp = 0.28,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
@@ -642,7 +643,7 @@ local function applyCameraState()
 	end)
 end
 
--- =================== QUET 200 STUD MOI 1.5S & QUAY THANH NGANG DOI DIEN + DAY CUOI CHAM NHAN VAT ===================
+-- =================== QUET 200 STUD MOI 1.5S & TACH KHOI NHAN VAT + QUAY CHEO GIONG VID ===================
 local function scanLaddersIn200Studs(rootPos)
 	local found = {}
 	local seen = {}
@@ -696,25 +697,36 @@ local function prepareLadderForMorph(part)
 	end
 end
 
--- Quay cac thanh ngang doi dien voi nhan vat va dat day cuoi cham sat nhan vat
+-- Tach roi khoi nhan vat va nghieng cheo ra ngoai giong dot dau tien trong video
 local function computeUprightLadderCFrame(rootPos, yaw, part)
 	local forwardXZ = Vector3.new(-math.sin(yaw), 0, -math.cos(yaw)).Unit
 	local rightXZ = Vector3.new(math.cos(yaw), 0, -math.sin(yaw)).Unit
 
-	local upDir = (Vector3.new(0, 1, 0) + (rightXZ * math.sin(CONFIG.DiagonalTiltAngle))).Unit
-	local rightAxis = upDir:Cross(forwardXZ).Unit
-	local faceNormal = rightAxis:Cross(upDir).Unit
+	-- Huong chan vươn len tren va nghieng cheo ra ngoai ve ben phai-truoc (giong dot chan nhen dau tien)
+	local outDirXZ = ((rightXZ * 0.78) + (forwardXZ * 0.62)).Unit
+	local legAxisUp = ((Vector3.new(0, 1, 0) * math.cos(CONFIG.DiagonalOutAngle)) + (outDirXZ * math.sin(CONFIG.DiagonalOutAngle))).Unit
+
+	local rightAxis = legAxisUp:Cross(forwardXZ)
+	if rightAxis.Magnitude < 0.05 then
+		rightAxis = rightXZ
+	else
+		rightAxis = rightAxis.Unit
+	end
+	local faceNormal = rightAxis:Cross(legAxisUp).Unit
 
 	local lenY = 10
 	if part and part:IsA("BasePart") then
 		lenY = math.max(part.Size.X, part.Size.Y, part.Size.Z)
 	end
 
-	-- Day cuoi cham sat truoc mat nhan vat, than thang vươn len tren
-	local bottomTouchPos = rootPos + (forwardXZ * CONFIG.FrontDistance) + Vector3.new(0, CONFIG.BaseHeight, 0)
-	local centerPos = bottomTouchPos + (upDir * (lenY * 0.5))
+	-- Tach roi khoi nhan vat theo huong cheo ra ngoai
+	local detachedBottomPos = rootPos
+		+ (forwardXZ * CONFIG.LegOffsetForward)
+		+ (rightXZ * CONFIG.LegOffsetSide)
+		+ Vector3.new(0, CONFIG.LegBottomLift, 0)
+	local centerPos = detachedBottomPos + (legAxisUp * (lenY * 0.5))
 
-	local baseRot = CFrame.fromMatrix(centerPos, rightAxis, upDir, -faceNormal)
+	local baseRot = CFrame.fromMatrix(centerPos, rightAxis, legAxisUp, -faceNormal)
 
 	local alignFix = CFrame.identity
 	if part and part:IsA("BasePart") then
@@ -829,7 +841,7 @@ local function toggleFirstLegMorph()
 	local yaw = math.atan2(-lv.X, -lv.Z)
 	CurrentLegCf = computeUprightLadderCFrame(root.Position, yaw, FirstLegLadderPart)
 	updateFirstLegSmooth(root.Position, yaw)
-	notify("noxass hub", "Thanh ngang đối diện nhân vật & đáy chạm nhân vật!", 2.5)
+	notify("noxass hub", "Đã tách thang & quay chéo giống đốt đầu tiên!", 2.5)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -1609,7 +1621,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	-- Cap nhat thang: thanh ngang doi dien nhan vat + day cuoi cham nhan vat
+	-- Cap nhat thang tach khoi nhan vat & quay cheo giong dot dau tien trg vid
 	if State.FirstLegSegActive and FirstLegLadderPart and FirstLegLadderPart.Parent then
 		local yaw = 0
 		if root then
@@ -1904,4 +1916,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Thanh ngang đối diện & đáy chạm nhân vật!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Tách đốt thang & quay chéo giống vid!", 3.5)
