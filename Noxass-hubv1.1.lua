@@ -64,10 +64,13 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Quet trong quy dao + dung thang thang len
+	-- Quet trong quy dao + 1 dau ve nhan vat, 1 dau ra ngoai
 	OrbitScanPadding = 8.0,
-	LegOutwardOffset = 6.5,
-	LegHeightOffset = 14.0,
+	InnerHipOffset = 1.8,
+	InnerHipHeight = 1.2,
+	OuterReachXZ = 10.5,
+	OuterReachY = 12.0,
+	LegSmoothLerp = 0.22,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -109,6 +112,7 @@ EspFolder.Parent = CoreGui
 local OrbitLadders = {}
 local FirstLegLadderPart = nil
 local FirstLegLadderScope = nil
+local CurrentLegCf = nil
 
 -- Bien Phao quy dao
 local OrbitalTargetHoverPos = nil
@@ -637,7 +641,7 @@ local function applyCameraState()
 	end)
 end
 
--- =================== QUET TRONG QUY DAO & DUNG THANG THANG LEN ===================
+-- =================== QUET TRONG QUY DAO & 1 DAU VE NHAN VAT, 1 DAU RA NGOAI ===================
 local function scanLaddersInOrbit(rootPos)
 	local found = {}
 	local seen = {}
@@ -693,24 +697,33 @@ local function prepareLadderForMorph(part)
 	end
 end
 
--- Dựng thang xiên/thẳng vươn lên từ p0 -> p1 (trục dài nằm dọc theo hướng p1 - p0)
-local function positionUprightLegSegment(part, rootPos, yaw)
-	if not part or not part.Parent then return end
+-- p0 quay ve nhan vat | p1 quay ra ngoai
+local function computeLegCFrame(rootPos, yaw)
 	local forwardXZ = Vector3.new(-math.sin(yaw), 0, -math.cos(yaw))
 	local rightXZ = Vector3.new(math.cos(yaw), 0, -math.sin(yaw))
 	local outwardXZ = (forwardXZ + rightXZ).Unit
 
-	local p0 = rootPos + Vector3.new(0, 0.5, 0)
-	local p1 = rootPos + (outwardXZ * CONFIG.LegOutwardOffset) + Vector3.new(0, CONFIG.LegHeightOffset, 0)
+	local p0 = rootPos + (outwardXZ * CONFIG.InnerHipOffset) + Vector3.new(0, CONFIG.InnerHipHeight, 0)
+	local p1 = rootPos + (outwardXZ * CONFIG.OuterReachXZ) + Vector3.new(0, CONFIG.OuterReachY, 0)
 	local mid = (p0 + p1) * 0.5
-	local targetCf = CFrame.lookAt(mid, p1)
+	return CFrame.lookAt(mid, p1)
+end
+
+local function updateFirstLegSmooth(rootPos, yaw)
+	if not FirstLegLadderPart or not FirstLegLadderPart.Parent then return end
+	local desiredCf = computeLegCFrame(rootPos, yaw)
+	if not CurrentLegCf then
+		CurrentLegCf = desiredCf
+	else
+		CurrentLegCf = CurrentLegCf:Lerp(desiredCf, CONFIG.LegSmoothLerp)
+	end
 
 	pcall(function()
-		local scope = getLadderScope(part)
+		local scope = getLadderScope(FirstLegLadderPart)
 		if scope and scope:IsA("Model") then
-			scope:PivotTo(targetCf)
+			scope:PivotTo(CurrentLegCf)
 		else
-			part.CFrame = targetCf
+			FirstLegLadderPart.CFrame = CurrentLegCf
 		end
 		if scope then
 			for _, desc in ipairs(scope:GetDescendants()) do
@@ -720,9 +733,9 @@ local function positionUprightLegSegment(part, rootPos, yaw)
 				end
 			end
 		end
-		if not part.Anchored then
-			part.AssemblyLinearVelocity = Vector3.zero
-			part.AssemblyAngularVelocity = Vector3.zero
+		if not FirstLegLadderPart.Anchored then
+			FirstLegLadderPart.AssemblyLinearVelocity = Vector3.zero
+			FirstLegLadderPart.AssemblyAngularVelocity = Vector3.zero
 		end
 	end)
 end
@@ -732,6 +745,7 @@ local function releaseFirstLegSegment()
 	local part = FirstLegLadderPart
 	FirstLegLadderPart = nil
 	FirstLegLadderScope = nil
+	CurrentLegCf = nil
 
 	if part then
 		LockedFromOrbit[part] = nil
@@ -787,8 +801,9 @@ local function toggleFirstLegMorph()
 
 	local lv = root.CFrame.LookVector
 	local yaw = math.atan2(-lv.X, -lv.Z)
-	positionUprightLegSegment(FirstLegLadderPart, root.Position, yaw)
-	notify("noxass hub", "Đã dựng thang vươn lên trong vùng quỹ đạo!", 2.5)
+	CurrentLegCf = computeLegCFrame(root.Position, yaw)
+	updateFirstLegSmooth(root.Position, yaw)
+	notify("noxass hub", "Đã căn 1 đầu về nhân vật, 1 đầu ra ngoài!", 2.5)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -1526,21 +1541,8 @@ CloseBtn.MouseButton1Click:Connect(function()
 	MorphPickerFrame.Visible = false
 end)
 
--- =================== VONG LAP RENDERSTEPPED (CAM BOM + DUNG THANG) ===================
+-- =================== VONG LAP RENDERSTEPPED (CAM BOM) ===================
 trackConnection(RunService.RenderStepped:Connect(function()
-	if State.FirstLegSegActive and FirstLegLadderPart and FirstLegLadderPart.Parent then
-		local char, root, head = getCharacterParts()
-		if char and (root or head) then
-			local rootPos = (root and root.Position) or head.Position
-			local yaw = 0
-			if root then
-				local lv = root.CFrame.LookVector
-				yaw = math.atan2(-lv.X, -lv.Z)
-			end
-			positionUprightLegSegment(FirstLegLadderPart, rootPos, yaw)
-		end
-	end
-
 	if not State.BombControlActive then return end
 	if not ControlledBombPart or not ControlledBombPart.Parent then return end
 
@@ -1563,6 +1565,7 @@ end))
 -- =================== VONG LAP CHINH ===================
 local grabScanAccum = 0
 local espScanAccum = 0
+local ladderScanAccum = 0
 
 trackConnection(RunService.Heartbeat:Connect(function(dt)
 	local char, root, head = getCharacterParts()
@@ -1572,18 +1575,23 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	local headPos = (head and head.Position) or (rootPos + Vector3.new(0, 2.2, 0))
 	local farAimPoint, currentAimDir = getCrosshairAimData()
 
-	-- Quet thang ngay trong vung quy dao
+	-- Quet thang trong quy dao moi 0.5s de tranh giat/lag
 	if State.SelectedMorph == "spider" then
-		OrbitLadders = scanLaddersInOrbit(rootPos)
+		ladderScanAccum += dt
+		if ladderScanAccum >= 0.5 then
+			ladderScanAccum = 0
+			OrbitLadders = scanLaddersInOrbit(rootPos)
+		end
 	end
 
+	-- Cap nhat muot 1 dau ve nhan vat, 1 dau ra ngoai
 	if State.FirstLegSegActive and FirstLegLadderPart and FirstLegLadderPart.Parent then
 		local yaw = 0
 		if root then
 			local lv = root.CFrame.LookVector
 			yaw = math.atan2(-lv.X, -lv.Z)
 		end
-		positionUprightLegSegment(FirstLegLadderPart, rootPos, yaw)
+		updateFirstLegSmooth(rootPos, yaw)
 	end
 
 	if State.BombControlActive then
@@ -1871,4 +1879,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Quét quỹ đạo + dựng thang vươn lên!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! 1 đầu về nhân vật, 1 đầu ra ngoài!", 3.5)
