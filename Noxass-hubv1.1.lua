@@ -64,14 +64,14 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Quet 200 stud moi 1.5s + tach khoi nhan vat + quay cheo giong dot dau tien trg vid
+	-- Quet 200 stud moi 1.5s + thang dung thang cheo + thanh ngang doi dien nhan vat
 	SpiderScanInterval = 1.5,
 	SpiderScanRadius = 200.0,
-	LegOffsetForward = 4.2,
-	LegOffsetSide = 3.6,
-	LegBottomLift = -0.8,
-	DiagonalOutAngle = math.rad(32),
-	LegSmoothLerp = 0.32,
+	LegOffsetForward = 3.5,
+	LegOffsetSide = 3.2,
+	LegBottomLift = -1.2,
+	DiagonalOutAngle = math.rad(28),
+	LegSmoothLerp = 0.35,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -643,7 +643,7 @@ local function applyCameraState()
 	end)
 end
 
--- =================== QUET 200 STUD MOI 1.5S & TACH KHOI NHAN VAT + QUAY CHEO GIONG VID ===================
+-- =================== QUET 200 STUD MOI 1.5S & THANG DUNG THANG CHEO + THANH NGANG DOI DIEN ===================
 local function scanLaddersIn200Studs(rootPos)
 	local found = {}
 	local seen = {}
@@ -697,66 +697,63 @@ local function prepareLadderForMorph(part)
 	end
 end
 
--- Xac dinh truc dai nhat cua thang de luon dat dung theo huong nghieng cheo (khong bi nam ngang)
-local function computeUprightLadderCFrame(rootPos, yaw, part)
+local function getLadderLength(part, scope)
+	local lenY = 12
+	if scope and scope:IsA("Model") then
+		local ok, _, size = pcall(function()
+			return scope:GetBoundingBox()
+		end)
+		if ok and size then
+			lenY = math.max(size.X, size.Y, size.Z)
+		end
+	end
+	if part and part:IsA("BasePart") then
+		lenY = math.max(lenY, part.Size.X, part.Size.Y, part.Size.Z)
+	end
+	return lenY
+end
+
+-- Dung thang thang len/nghieng cheo va quay thanh ngang doi dien voi nhan vat
+local function computeUprightLadderCFrame(rootPos, yaw, part, scope)
 	local forwardXZ = Vector3.new(-math.sin(yaw), 0, -math.cos(yaw)).Unit
 	local rightXZ = Vector3.new(math.cos(yaw), 0, -math.sin(yaw)).Unit
 
-	-- Huong dot thang vươn len tren va nghieng cheo ra ngoai
-	local outDirXZ = ((rightXZ * 0.78) + (forwardXZ * 0.62)).Unit
-	local legAxis = ((Vector3.new(0, 1, 0) * math.cos(CONFIG.DiagonalOutAngle)) + (outDirXZ * math.sin(CONFIG.DiagonalOutAngle))).Unit
+	-- Huong vươn len tren va nghieng cheo ra ngoai
+	local outDirXZ = ((rightXZ * 0.72) + (forwardXZ * 0.69)).Unit
+	local legUp = ((Vector3.new(0, 1, 0) * math.cos(CONFIG.DiagonalOutAngle)) + (outDirXZ * math.sin(CONFIG.DiagonalOutAngle))).Unit
 
-	local sideAxis = legAxis:Cross(forwardXZ)
-	if sideAxis.Magnitude < 0.05 then
-		sideAxis = rightXZ
+	-- Mat thanh ngang doi dien ve phia nhan vat (huong ve rootPos)
+	local toPlayerXZ = Vector3.new(-forwardXZ.X, 0, -forwardXZ.Z).Unit
+	local ladderRight = legUp:Cross(toPlayerXZ)
+	if ladderRight.Magnitude < 0.05 then
+		ladderRight = rightXZ
 	else
-		sideAxis = sideAxis.Unit
+		ladderRight = ladderRight.Unit
 	end
-	local faceNormal = sideAxis:Cross(legAxis).Unit
+	local ladderFront = ladderRight:Cross(legUp).Unit
 
-	local lenAxis = 10
-	local longestAxis = "Y"
-	if part and part:IsA("BasePart") then
-		local sz = part.Size
-		lenAxis = math.max(sz.X, sz.Y, sz.Z)
-		if sz.X >= sz.Y and sz.X >= sz.Z then
-			longestAxis = "X"
-		elseif sz.Z >= sz.X and sz.Z >= sz.Y then
-			longestAxis = "Z"
-		else
-			longestAxis = "Y"
-		end
-	end
-
-	local detachedBottomPos = rootPos
+	local lenY = getLadderLength(part, scope)
+	local bottomPos = rootPos
 		+ (forwardXZ * CONFIG.LegOffsetForward)
 		+ (rightXZ * CONFIG.LegOffsetSide)
 		+ Vector3.new(0, CONFIG.LegBottomLift, 0)
-	local centerPos = detachedBottomPos + (legAxis * (lenAxis * 0.5))
+	local centerPos = bottomPos + (legUp * (lenY * 0.5))
 
-	-- Gan truc dai nhat cua part vao legAxis de thang luon dung/nghieng cheo
-	if longestAxis == "X" then
-		-- Local +X -> legAxis, Local +Y -> faceNormal, Local +Z -> -sideAxis
-		return CFrame.fromMatrix(centerPos, legAxis, faceNormal, -sideAxis)
-	elseif longestAxis == "Z" then
-		-- Local +Z -> legAxis, Local +X -> sideAxis, Local +Y -> -faceNormal
-		return CFrame.fromMatrix(centerPos, sideAxis, -faceNormal, legAxis)
-	else
-		-- Local +Y -> legAxis, Local +X -> sideAxis, Local +Z -> -faceNormal
-		return CFrame.fromMatrix(centerPos, sideAxis, legAxis, -faceNormal)
-	end
+	-- CFrame.fromMatrix: X = ladderRight, Y = legUp (chieu cao thang), Z = -ladderFront
+	return CFrame.fromMatrix(centerPos, ladderRight, legUp, -ladderFront)
 end
 
 local function applyLadderCFrameDirect(part, scope, cf)
 	pcall(function()
-		part.CFrame = cf
 		if scope and scope:IsA("Model") then
-			for _, desc in ipairs(scope:GetDescendants()) do
-				if desc:IsA("BasePart") and desc ~= part then
-					desc.CFrame = cf
-				end
+			if scope.PrimaryPart then
+				local rel = scope.PrimaryPart.CFrame:ToObjectSpace(part.CFrame)
+				scope:PivotTo(cf * rel:Inverse())
+			else
+				scope:PivotTo(cf)
 			end
 		end
+		part.CFrame = cf
 		if not part.Anchored then
 			part.AssemblyLinearVelocity = Vector3.zero
 			part.AssemblyAngularVelocity = Vector3.zero
@@ -774,7 +771,7 @@ end
 
 local function updateFirstLegSmooth(rootPos, yaw)
 	if not FirstLegLadderPart or not FirstLegLadderPart.Parent then return end
-	local desiredCf = computeUprightLadderCFrame(rootPos, yaw, FirstLegLadderPart)
+	local desiredCf = computeUprightLadderCFrame(rootPos, yaw, FirstLegLadderPart, FirstLegLadderScope)
 	if not CurrentLegCf then
 		CurrentLegCf = desiredCf
 	else
@@ -844,9 +841,9 @@ local function toggleFirstLegMorph()
 
 	local lv = root.CFrame.LookVector
 	local yaw = math.atan2(-lv.X, -lv.Z)
-	CurrentLegCf = computeUprightLadderCFrame(root.Position, yaw, FirstLegLadderPart)
+	CurrentLegCf = computeUprightLadderCFrame(root.Position, yaw, FirstLegLadderPart, FirstLegLadderScope)
 	updateFirstLegSmooth(root.Position, yaw)
-	notify("noxass hub", "Đã khóa trục dọc & quay chéo chuẩn!", 2.5)
+	notify("noxass hub", "Đã dựng thang thẳng lên & quay thanh ngang đối diện!", 2.5)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -1626,7 +1623,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	-- Cap nhat thang tach khoi nhan vat & quay cheo giong dot dau tien trg vid
+	-- Cap nhat thang dung thang len/nghieng cheo & thanh ngang doi dien nhan vat
 	if State.FirstLegSegActive and FirstLegLadderPart and FirstLegLadderPart.Parent then
 		local yaw = 0
 		if root then
@@ -1921,4 +1918,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Khóa trục dọc chuẩn không nằm ngang!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Dựng thang thẳng lên & thanh ngang đối diện!", 3.5)
