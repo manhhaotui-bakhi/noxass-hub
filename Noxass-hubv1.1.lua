@@ -64,10 +64,10 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Quet trong quy dao + be thang dot thang
-	OrbitScanPadding = 6.0,
-	StraightLegReachXZ = 9.0,
-	StraightLegTopY = 14.5,
+	-- Quet trong quy dao + dung thang thang len
+	OrbitScanPadding = 8.0,
+	LegOutwardOffset = 6.5,
+	LegHeightOffset = 14.0,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -108,6 +108,7 @@ EspFolder.Parent = CoreGui
 
 local OrbitLadders = {}
 local FirstLegLadderPart = nil
+local FirstLegLadderScope = nil
 
 -- Bien Phao quy dao
 local OrbitalTargetHoverPos = nil
@@ -176,6 +177,7 @@ end
 local function isIgnoredWorldPart(part)
 	if not part or not part:IsA("BasePart") then return true end
 	if part == FirstLegLadderPart then return true end
+	if FirstLegLadderScope and part:IsDescendantOf(FirstLegLadderScope) then return true end
 	local char = LocalPlayer.Character
 	if char and part:IsDescendantOf(char) then return true end
 	if isPlayerCharacterPart(part) then return true end
@@ -217,7 +219,7 @@ local function resolveLadderPart(obj)
 		if primary and primary:IsA("BasePart") and not isIgnoredWorldPart(primary) then
 			return primary
 		end
-		for _, child in ipairs(obj:GetChildren()) do
+		for _, child in ipairs(obj:GetDescendants()) do
 			if child:IsA("BasePart") and not isIgnoredWorldPart(child) then
 				return child
 			end
@@ -635,7 +637,7 @@ local function applyCameraState()
 	end)
 end
 
--- =================== QUET TRONG QUY DAO & BE THANG DOT 1 ===================
+-- =================== QUET TRONG QUY DAO & DUNG THANG THANG LEN ===================
 local function scanLaddersInOrbit(rootPos)
 	local found = {}
 	local seen = {}
@@ -666,51 +668,84 @@ local function scanLaddersInOrbit(rootPos)
 	return found
 end
 
-local function detachPartConstraints(part)
+local function getLadderScope(part)
+	if not part then return nil end
+	if part.Parent and (part.Parent:IsA("Model") or part.Parent:IsA("Tool")) then
+		return part.Parent
+	end
+	return part
+end
+
+local function prepareLadderForMorph(part)
 	if not part then return end
-	local scope = (part.Parent and (part.Parent:IsA("Model") or part.Parent:IsA("Tool"))) and part.Parent or part
+	local scope = getLadderScope(part)
 	for _, desc in ipairs(scope:GetDescendants()) do
 		if desc:IsA("Weld") or desc:IsA("WeldConstraint") or desc:IsA("ManualWeld")
 			or desc:IsA("Motor6D") or desc:IsA("BodyMover") or desc:IsA("Constraint") then
 			pcall(function() desc:Destroy() end)
+		elseif desc:IsA("BasePart") then
+			pcall(function()
+				desc.CanCollide = false
+				desc.AssemblyLinearVelocity = Vector3.zero
+				desc.AssemblyAngularVelocity = Vector3.zero
+			end)
 		end
 	end
 end
 
--- Be thang lai: duong thang lien mach tu p0 -> p1 theo huong dau tich xanh (khong be gap khuc)
-local function positionStraightLegSegment(part, rootPos, yaw)
+-- Dựng thang xiên/thẳng vươn lên từ p0 -> p1 (trục dài nằm dọc theo hướng p1 - p0)
+local function positionUprightLegSegment(part, rootPos, yaw)
 	if not part or not part.Parent then return end
 	local forwardXZ = Vector3.new(-math.sin(yaw), 0, -math.cos(yaw))
 	local rightXZ = Vector3.new(math.cos(yaw), 0, -math.sin(yaw))
-	local legDirXZ = (forwardXZ + rightXZ).Unit
+	local outwardXZ = (forwardXZ + rightXZ).Unit
 
-	local p0 = rootPos + Vector3.new(0, 0.8, 0)
-	local p1 = rootPos + (legDirXZ * CONFIG.StraightLegReachXZ) + Vector3.new(0, CONFIG.StraightLegTopY, 0)
+	local p0 = rootPos + Vector3.new(0, 0.5, 0)
+	local p1 = rootPos + (outwardXZ * CONFIG.LegOutwardOffset) + Vector3.new(0, CONFIG.LegHeightOffset, 0)
 	local mid = (p0 + p1) * 0.5
-	local lookCf = CFrame.lookAt(mid, p1)
-	local cf = lookCf * CFrame.Angles(math.pi * 0.5, 0, 0)
+	local targetCf = CFrame.lookAt(mid, p1)
 
 	pcall(function()
+		local scope = getLadderScope(part)
+		if scope and scope:IsA("Model") then
+			scope:PivotTo(targetCf)
+		else
+			part.CFrame = targetCf
+		end
+		if scope then
+			for _, desc in ipairs(scope:GetDescendants()) do
+				if desc:IsA("BasePart") and not desc.Anchored then
+					desc.AssemblyLinearVelocity = Vector3.zero
+					desc.AssemblyAngularVelocity = Vector3.zero
+				end
+			end
+		end
 		if not part.Anchored then
 			part.AssemblyLinearVelocity = Vector3.zero
 			part.AssemblyAngularVelocity = Vector3.zero
-		end
-		if part.Parent and part.Parent:IsA("Model") and part.Parent.PrimaryPart == part then
-			part.Parent:PivotTo(cf)
-		else
-			part.CFrame = cf
 		end
 	end)
 end
 
 local function releaseFirstLegSegment()
-	if FirstLegLadderPart and FirstLegLadderPart.Parent then
-		LockedFromOrbit[FirstLegLadderPart] = nil
-		pcall(function()
-			FirstLegLadderPart.CanCollide = true
-		end)
-	end
+	local scope = FirstLegLadderScope
+	local part = FirstLegLadderPart
 	FirstLegLadderPart = nil
+	FirstLegLadderScope = nil
+
+	if part then
+		LockedFromOrbit[part] = nil
+	end
+	if scope then
+		for _, desc in ipairs(scope:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				LockedFromOrbit[desc] = nil
+				pcall(function()
+					desc.CanCollide = true
+				end)
+			end
+		end
+	end
 end
 
 local function toggleFirstLegMorph()
@@ -735,18 +770,25 @@ local function toggleFirstLegMorph()
 	end
 
 	FirstLegLadderPart = inOrbit[1]
+	FirstLegLadderScope = getLadderScope(FirstLegLadderPart)
 	LockedFromOrbit[FirstLegLadderPart] = true
 	removeBombEntry(FirstLegLadderPart)
-	detachPartConstraints(FirstLegLadderPart)
-	pcall(function()
-		FirstLegLadderPart.CanCollide = false
-	end)
+	if FirstLegLadderScope then
+		for _, desc in ipairs(FirstLegLadderScope:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				LockedFromOrbit[desc] = true
+				removeBombEntry(desc)
+			end
+		end
+	end
 
+	prepareLadderForMorph(FirstLegLadderPart)
 	State.FirstLegSegActive = true
+
 	local lv = root.CFrame.LookVector
 	local yaw = math.atan2(-lv.X, -lv.Z)
-	positionStraightLegSegment(FirstLegLadderPart, root.Position, yaw)
-	notify("noxass hub", "Đã bẻ thẳng đốt thang trong vùng quỹ đạo!", 2.5)
+	positionUprightLegSegment(FirstLegLadderPart, root.Position, yaw)
+	notify("noxass hub", "Đã dựng thang vươn lên trong vùng quỹ đạo!", 2.5)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -1484,7 +1526,7 @@ CloseBtn.MouseButton1Click:Connect(function()
 	MorphPickerFrame.Visible = false
 end)
 
--- =================== VONG LAP RENDERSTEPPED (CAM BOM + DOT THANG) ===================
+-- =================== VONG LAP RENDERSTEPPED (CAM BOM + DUNG THANG) ===================
 trackConnection(RunService.RenderStepped:Connect(function()
 	if State.FirstLegSegActive and FirstLegLadderPart and FirstLegLadderPart.Parent then
 		local char, root, head = getCharacterParts()
@@ -1495,7 +1537,7 @@ trackConnection(RunService.RenderStepped:Connect(function()
 				local lv = root.CFrame.LookVector
 				yaw = math.atan2(-lv.X, -lv.Z)
 			end
-			positionStraightLegSegment(FirstLegLadderPart, rootPos, yaw)
+			positionUprightLegSegment(FirstLegLadderPart, rootPos, yaw)
 		end
 	end
 
@@ -1533,6 +1575,15 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	-- Quet thang ngay trong vung quy dao
 	if State.SelectedMorph == "spider" then
 		OrbitLadders = scanLaddersInOrbit(rootPos)
+	end
+
+	if State.FirstLegSegActive and FirstLegLadderPart and FirstLegLadderPart.Parent then
+		local yaw = 0
+		if root then
+			local lv = root.CFrame.LookVector
+			yaw = math.atan2(-lv.X, -lv.Z)
+		end
+		positionUprightLegSegment(FirstLegLadderPart, rootPos, yaw)
 	end
 
 	if State.BombControlActive then
@@ -1820,4 +1871,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Quét thang trong quỹ đạo + bẻ thẳng đốt thang!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Quét quỹ đạo + dựng thang vươn lên!", 3.5)
