@@ -64,11 +64,10 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Dot dau tien cua 1 chan (quet 500 stud moi 1s, dung 1 thang that, khong doi Size)
-	SpiderScanInterval = 1.0,
-	SpiderScanRadius = 500.0,
-	FirstSegReachXZ = 8.5,
-	FirstSegPeakY = 12.0,
+	-- Quet trong quy dao + be thang dot thang
+	OrbitScanPadding = 6.0,
+	StraightLegReachXZ = 9.0,
+	StraightLegTopY = 14.5,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -96,7 +95,7 @@ local State = {
 	OrbitalRunning = false,
 	PrimalRunning = false,
 	SelectedMorph = nil, -- nil | "spider"
-	FirstLegSegActive = false, -- true khi da dat dot dau tien cua 1 chan
+	FirstLegSegActive = false,
 }
 
 local Bombs = {}
@@ -107,9 +106,8 @@ local EspFolder = Instance.new("Folder")
 EspFolder.Name = "NoxassBombEspFolder"
 EspFolder.Parent = CoreGui
 
-local NearbyLadders500 = {}
+local OrbitLadders = {}
 local FirstLegLadderPart = nil
-local SpiderScanAccum = 0
 
 -- Bien Phao quy dao
 local OrbitalTargetHoverPos = nil
@@ -637,15 +635,17 @@ local function applyCameraState()
 	end)
 end
 
--- =================== QUET 500 STUD MOI 1S & DOT DAU TIEN CUA 1 CHAN ===================
-local function scanLaddersIn500Studs(rootPos)
+-- =================== QUET TRONG QUY DAO & BE THANG DOT 1 ===================
+local function scanLaddersInOrbit(rootPos)
 	local found = {}
 	local seen = {}
 	if not rootPos then return found end
 
+	local maxR = CONFIG.OrbitRadius + CONFIG.OrbitScanPadding
+
 	local function tryAdd(obj)
 		local p = resolveLadderPart(obj)
-		if p and not seen[p] and (p.Position - rootPos).Magnitude <= CONFIG.SpiderScanRadius then
+		if p and not seen[p] and (p.Position - rootPos).Magnitude <= maxR then
 			seen[p] = true
 			table.insert(found, p)
 		end
@@ -677,15 +677,15 @@ local function detachPartConstraints(part)
 	end
 end
 
-local function positionFirstLegSegment(part, rootPos, yaw)
+-- Be thang lai: duong thang lien mach tu p0 -> p1 theo huong dau tich xanh (khong be gap khuc)
+local function positionStraightLegSegment(part, rootPos, yaw)
 	if not part or not part.Parent then return end
 	local forwardXZ = Vector3.new(-math.sin(yaw), 0, -math.cos(yaw))
 	local rightXZ = Vector3.new(math.cos(yaw), 0, -math.sin(yaw))
 	local legDirXZ = (forwardXZ + rightXZ).Unit
 
-	-- p0: goc hong 1 chan | p1: dinh khuuyu dot dau tien
-	local p0 = rootPos + (legDirXZ * 1.5) + Vector3.new(0, 1.5, 0)
-	local p1 = rootPos + (legDirXZ * CONFIG.FirstSegReachXZ) + Vector3.new(0, CONFIG.FirstSegPeakY, 0)
+	local p0 = rootPos + Vector3.new(0, 0.8, 0)
+	local p1 = rootPos + (legDirXZ * CONFIG.StraightLegReachXZ) + Vector3.new(0, CONFIG.StraightLegTopY, 0)
 	local mid = (p0 + p1) * 0.5
 	local lookCf = CFrame.lookAt(mid, p1)
 	local cf = lookCf * CFrame.Angles(math.pi * 0.5, 0, 0)
@@ -722,19 +722,19 @@ local function toggleFirstLegMorph()
 	if State.FirstLegSegActive then
 		State.FirstLegSegActive = false
 		releaseFirstLegSegment()
-		notify("noxass hub", "Đã nhả đốt đầu tiên của 1 chân.", 2.5)
+		notify("noxass hub", "Đã nhả đốt thang.", 2.5)
 		return
 	end
 
 	local _, root = getCharacterParts()
 	if not root then return end
-	local in500 = scanLaddersIn500Studs(root.Position)
-	if #in500 == 0 then
-		notify("noxass hub", "Không có thang nào trong vùng 500 stud!", 2.5)
+	local inOrbit = scanLaddersInOrbit(root.Position)
+	if #inOrbit == 0 then
+		notify("noxass hub", "Không có thang nào trong vùng quỹ đạo!", 2.5)
 		return
 	end
 
-	FirstLegLadderPart = in500[1]
+	FirstLegLadderPart = inOrbit[1]
 	LockedFromOrbit[FirstLegLadderPart] = true
 	removeBombEntry(FirstLegLadderPart)
 	detachPartConstraints(FirstLegLadderPart)
@@ -745,8 +745,8 @@ local function toggleFirstLegMorph()
 	State.FirstLegSegActive = true
 	local lv = root.CFrame.LookVector
 	local yaw = math.atan2(-lv.X, -lv.Z)
-	positionFirstLegSegment(FirstLegLadderPart, root.Position, yaw)
-	notify("noxass hub", "Đã đặt đốt đầu tiên của 1 chân bằng 1 thang thật!", 2.5)
+	positionStraightLegSegment(FirstLegLadderPart, root.Position, yaw)
+	notify("noxass hub", "Đã bẻ thẳng đốt thang trong vùng quỹ đạo!", 2.5)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -973,8 +973,8 @@ SpiderOptionBtn.MouseButton1Click:Connect(function()
 	MorphPickerFrame.Visible = false
 	MorphActionBtn.Visible = true
 	local _, root = getCharacterParts()
-	NearbyLadders500 = scanLaddersIn500Studs(root and root.Position)
-	notify("noxass hub", "Đã chọn Chân nhện! Quét 500 stud mỗi 1s (đốt 1 của 1 chân).", 2.5)
+	OrbitLadders = scanLaddersInOrbit(root and root.Position)
+	notify("noxass hub", "Đã chọn Chân nhện! Quét thang trong vùng quỹ đạo.", 2.5)
 end)
 
 MorphActionBtn.MouseButton1Click:Connect(function()
@@ -1484,7 +1484,7 @@ CloseBtn.MouseButton1Click:Connect(function()
 	MorphPickerFrame.Visible = false
 end)
 
--- =================== VONG LAP RENDERSTEPPED (CAM BOM + DOT 1 CUA 1 CHAN) ===================
+-- =================== VONG LAP RENDERSTEPPED (CAM BOM + DOT THANG) ===================
 trackConnection(RunService.RenderStepped:Connect(function()
 	if State.FirstLegSegActive and FirstLegLadderPart and FirstLegLadderPart.Parent then
 		local char, root, head = getCharacterParts()
@@ -1495,7 +1495,7 @@ trackConnection(RunService.RenderStepped:Connect(function()
 				local lv = root.CFrame.LookVector
 				yaw = math.atan2(-lv.X, -lv.Z)
 			end
-			positionFirstLegSegment(FirstLegLadderPart, rootPos, yaw)
+			positionStraightLegSegment(FirstLegLadderPart, rootPos, yaw)
 		end
 	end
 
@@ -1530,13 +1530,9 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	local headPos = (head and head.Position) or (rootPos + Vector3.new(0, 2.2, 0))
 	local farAimPoint, currentAimDir = getCrosshairAimData()
 
-	-- Quet moi 1s xem trong 500 stud quanh nhan vat co thang khong
+	-- Quet thang ngay trong vung quy dao
 	if State.SelectedMorph == "spider" then
-		SpiderScanAccum += dt
-		if SpiderScanAccum >= CONFIG.SpiderScanInterval then
-			SpiderScanAccum = 0
-			NearbyLadders500 = scanLaddersIn500Studs(rootPos)
-		end
+		OrbitLadders = scanLaddersInOrbit(rootPos)
 	end
 
 	if State.BombControlActive then
@@ -1824,4 +1820,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Quét 500 stud/1s, đốt đầu tiên của 1 chân!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Quét thang trong quỹ đạo + bẻ thẳng đốt thang!", 3.5)
