@@ -64,14 +64,14 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Quet 200 stud moi 1.5s + thanh ngang doi dien nhan vat + vươn len/cheo giong vid
+	-- Quet 200 stud moi 1.5s + thang thang net + loc hop khu vuc
 	SpiderScanInterval = 1.5,
 	SpiderScanRadius = 200.0,
 	LegOffsetForward = 3.6,
 	LegOffsetSide = 3.2,
 	LegBottomLift = -1.2,
-	DiagonalOutAngle = math.rad(24),
-	LegSmoothLerp = 0.35,
+	DiagonalOutAngle = math.rad(14),
+	LegSmoothLerp = 0.55,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -199,8 +199,36 @@ local function getCombinedName(obj)
 	return table.concat(names, " ")
 end
 
+local function isIgnoredLadderZone(obj)
+	if not obj then return false end
+	local s = getCombinedName(obj)
+	if string.find(s, "zone") or string.find(s, "area") or string.find(s, "khu vuc") or string.find(s, "khuvuc")
+		or string.find(s, "reset") or string.find(s, "dat lai") or string.find(s, "datlai")
+		or string.find(s, "wait") or string.find(s, "cho") or string.find(s, "claim")
+		or string.find(s, "plot") or string.find(s, "pad") or string.find(s, "spawn")
+		or string.find(s, "box") or string.find(s, "hitbox") or string.find(s, "trigger")
+		or string.find(s, "touch") or string.find(s, "detector") or string.find(s, "gui")
+		or string.find(s, "billboard") or string.find(s, "text") then
+		return true
+	end
+
+	local target = obj:IsA("BasePart") and obj or (obj:IsA("Model") and obj.PrimaryPart or nil)
+	if target and target:IsA("BasePart") then
+		if target.Transparency >= 0.45 then
+			return true
+		end
+		for _, desc in ipairs(obj:GetDescendants()) do
+			if desc:IsA("BillboardGui") or desc:IsA("SurfaceGui") or desc:IsA("TextLabel") or desc:IsA("ProximityPrompt") then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 local function isLadderObject(obj)
 	if not obj then return false end
+	if isIgnoredLadderZone(obj) then return false end
 	if obj:IsA("TrussPart") then return true end
 	local s = getCombinedName(obj)
 	return string.find(s, "ladder") or string.find(s, "truss") or string.find(s, "thang")
@@ -210,10 +238,11 @@ end
 
 local function resolveLadderPart(obj)
 	if not obj then return nil end
+	if isIgnoredLadderZone(obj) then return nil end
 	if obj:IsA("BasePart") then
 		if isIgnoredWorldPart(obj) then return nil end
 		if isLadderObject(obj) then return obj end
-		if obj.Parent and obj.Parent ~= Workspace and isLadderObject(obj.Parent) then
+		if obj.Parent and obj.Parent ~= Workspace and not isIgnoredLadderZone(obj.Parent) and isLadderObject(obj.Parent) then
 			return obj
 		end
 		return nil
@@ -643,7 +672,7 @@ local function applyCameraState()
 	end)
 end
 
--- =================== QUET 200 STUD MOI 1.5S & THANH NGANG DOI DIEN + VƯƠN LEN/CHEO GIONG VID ===================
+-- =================== QUET 200 STUD MOI 1.5S & THANG THANG NET + LOC HOP KHU VUC ===================
 local function scanLaddersIn200Studs(rootPos)
 	local found = {}
 	local seen = {}
@@ -713,16 +742,14 @@ local function getLadderLength(part, scope)
 	return lenY
 end
 
--- Chieu dai thang vươn len tren + nghieng cheo ra ngoai, mat thanh ngang quay doi dien nhan vat
+-- Dung thang thang net (it be cong) & thanh ngang doi dien nhan vat
 local function computeUprightLadderCFrame(rootPos, yaw, part, scope)
 	local forwardXZ = Vector3.new(-math.sin(yaw), 0, -math.cos(yaw)).Unit
 	local rightXZ = Vector3.new(math.cos(yaw), 0, -math.sin(yaw)).Unit
 
-	-- Chieu dai thang vươn len tren va cheo nhe ra ngoai
 	local outDirXZ = ((rightXZ * 0.75) + (forwardXZ * 0.66)).Unit
 	local legUp = ((Vector3.new(0, 1, 0) * math.cos(CONFIG.DiagonalOutAngle)) + (outDirXZ * math.sin(CONFIG.DiagonalOutAngle))).Unit
 
-	-- Mat thanh ngang quay thang ve phia nhan vat (ngang voi goc nhin cua nhan vat)
 	local toPlayerXZ = Vector3.new(-forwardXZ.X, 0, -forwardXZ.Z).Unit
 	local ladderFront = toPlayerXZ - (legUp * legUp:Dot(toPlayerXZ))
 	if ladderFront.Magnitude < 0.05 then
@@ -731,7 +758,6 @@ local function computeUprightLadderCFrame(rootPos, yaw, part, scope)
 		ladderFront = ladderFront.Unit
 	end
 
-	-- Truc ngang cua cac thanh bac thang (vuong goc voi ca legUp va ladderFront)
 	local rungAxis = legUp:Cross(ladderFront).Unit
 
 	local lenY = getLadderLength(part, scope)
@@ -741,7 +767,6 @@ local function computeUprightLadderCFrame(rootPos, yaw, part, scope)
 		+ Vector3.new(0, CONFIG.LegBottomLift, 0)
 	local centerPos = bottomPos + (legUp * (lenY * 0.5))
 
-	-- X = rungAxis (cac thanh bac thang), Y = legUp (2 thanh doc vươn len), Z = -ladderFront (mat thang doi dien nhan vat)
 	return CFrame.fromMatrix(centerPos, rungAxis, legUp, -ladderFront)
 end
 
@@ -845,7 +870,7 @@ local function toggleFirstLegMorph()
 	local yaw = math.atan2(-lv.X, -lv.Z)
 	CurrentLegCf = computeUprightLadderCFrame(root.Position, yaw, FirstLegLadderPart, FirstLegLadderScope)
 	updateFirstLegSmooth(root.Position, yaw)
-	notify("noxass hub", "Thanh ngang đối diện nhân vật & vươn lên chuẩn!", 2.5)
+	notify("noxass hub", "Đã bẻ thẳng thang & lọc bỏ ô khu vực!", 2.5)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -1625,7 +1650,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	-- Cap nhat thanh ngang doi dien nhan vat & vươn len/cheo giong vid
+	-- Cap nhat thang thang net & loc hop khu vuc
 	if State.FirstLegSegActive and FirstLegLadderPart and FirstLegLadderPart.Parent then
 		local yaw = 0
 		if root then
@@ -1920,4 +1945,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Thanh ngang đối diện & vươn lên chuẩn!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Thang thẳng nét & bỏ qua ô khu vực!", 3.5)
