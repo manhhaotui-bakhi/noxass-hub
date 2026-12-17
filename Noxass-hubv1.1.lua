@@ -64,9 +64,9 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Quet 100 stud moi 2s + 1 chan 3 dot thang net + loc hop khu vuc
+	-- Quet 55 stud moi 2s + 1 chan 3 dot thang net + loc hop khu vuc
 	SpiderScanInterval = 2.0,
-	SpiderScanRadius = 100.0,
+	SpiderScanRadius = 55.0,
 	SpiderLegSegments = 3,
 	LegOffsetForward = 2.8,
 	LegOffsetSide = 2.6,
@@ -113,7 +113,7 @@ local EspFolder = Instance.new("Folder")
 EspFolder.Name = "NoxassBombEspFolder"
 EspFolder.Parent = CoreGui
 
-local NearbyLadders100 = {}
+local NearbyLadders55 = {}
 local SpiderScanAccum = 0
 local SpiderLegParts = {} -- Danh sach toi da 3 dot cua 1 chan
 local CurrentLegCfs = {}
@@ -264,7 +264,7 @@ local function resolveLadderPart(obj)
 		if primary and primary:IsA("BasePart") and not isIgnoredWorldPart(primary) then
 			return primary
 		end
-		for _, child in ipairs(obj:GetChildren()) do
+		for _, child in ipairs(obj:GetDescendants()) do
 			if child:IsA("BasePart") and not isIgnoredWorldPart(child) then
 				return child
 			end
@@ -684,8 +684,8 @@ local function applyCameraState()
 	end)
 end
 
--- =================== QUET 100 STUD MOI 2S (KHONG LAG) & 1 CHAN 3 DOT THANG NET ===================
-local function scanLaddersIn100Studs(rootPos)
+-- =================== QUET 55 STUD MOI 2S (KHONG LAG) & 1 CHAN 3 DOT THANG NET ===================
+local function scanLaddersIn55Studs(rootPos)
 	local found = {}
 	local seen = {}
 	if not rootPos then return found end
@@ -698,7 +698,7 @@ local function scanLaddersIn100Studs(rootPos)
 		end
 	end
 
-	-- Quet nhanh cap 1 & cap 2 truoc de tranh lag tren map lon
+	-- Quet nhanh cap 1 & cap 2 truoc de tranh lag
 	for _, obj in ipairs(Workspace:GetChildren()) do
 		if #found >= CONFIG.SpiderLegSegments then break end
 		tryAdd(obj)
@@ -710,7 +710,7 @@ local function scanLaddersIn100Studs(rootPos)
 		end
 	end
 
-	-- Fallback neu chua du dot
+	-- Fallback neu chua du 3 dot trong 55 stud
 	if #found < CONFIG.SpiderLegSegments then
 		for _, obj in ipairs(Workspace:GetDescendants()) do
 			if #found >= CONFIG.SpiderLegSegments then break end
@@ -775,7 +775,6 @@ local function computeSpiderLegSegmentCFrames(rootPos, yaw)
 	local rightXZ = Vector3.new(math.cos(yaw), 0, -math.sin(yaw)).Unit
 	local outDirXZ = ((rightXZ * 0.72) + (forwardXZ * 0.69)).Unit
 
-	-- Mặt phẳng hướng về phía người chơi/trước mặt để các bậc thang quay ra ngoài dễ nhìn
 	local faceTowardView = Vector3.new(-outDirXZ.X, 0, -outDirXZ.Z)
 	if faceTowardView.Magnitude < 0.05 then
 		faceTowardView = -forwardXZ
@@ -800,7 +799,6 @@ local function computeSpiderLegSegmentCFrames(rootPos, yaw)
 		local len = seg and seg.length or 10
 		local pitch = pitchAngles[idx] or math.rad(-45)
 
-		-- Hướng trục thân thang từ đáy tới đỉnh đốt
 		local segAxis = ((outDirXZ * math.cos(pitch)) + (Vector3.new(0, 1, 0) * math.sin(pitch))).Unit
 
 		local lookDir = faceTowardView - (segAxis * segAxis:Dot(faceTowardView))
@@ -904,16 +902,16 @@ local function toggleFirstLegMorph()
 
 	local _, root = getCharacterParts()
 	if not root then return end
-	local in100 = scanLaddersIn100Studs(root.Position)
-	if #in100 == 0 then
-		notify("noxass hub", "Không có thang nào trong vùng 100 stud!", 2.5)
+	local in55 = scanLaddersIn55Studs(root.Position)
+	if #in55 == 0 then
+		notify("noxass hub", "Không có thang nào trong vùng 55 stud!", 2.5)
 		return
 	end
 
 	releaseSpiderLegSegments()
-	local count = math.min(#in100, CONFIG.SpiderLegSegments)
+	local count = math.min(#in55, CONFIG.SpiderLegSegments)
 	for i = 1, count do
-		local p = in100[i]
+		local p = in55[i]
 		local scope = getLadderScope(p)
 		LockedFromOrbit[p] = true
 		removeBombEntry(p)
@@ -938,7 +936,7 @@ local function toggleFirstLegMorph()
 	local yaw = math.atan2(-lv.X, -lv.Z)
 	CurrentLegCfs = computeSpiderLegSegmentCFrames(root.Position, yaw)
 	updateSpiderLegSmooth(root.Position, yaw)
-	notify("noxass hub", "Đã dựng 1 chân (" .. tostring(count) .. " đốt) thẳng nét!", 2.5)
+	notify("noxass hub", "Đã kéo & dựng " .. tostring(count) .. " đốt thành 1 chân!", 2.5)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -958,7 +956,7 @@ local function makeDraggable(dragHandle, targetFrame)
 	end)
 
 	dragHandle.InputChanged:Connect(function(input)
-		if input == dragInput and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) and dragging then
+		if input == dragInput and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType.Touch) and dragging then
 			local delta = input.Position - dragStart
 			targetFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
 		end
@@ -1165,8 +1163,8 @@ SpiderOptionBtn.MouseButton1Click:Connect(function()
 	MorphPickerFrame.Visible = false
 	MorphActionBtn.Visible = true
 	local _, root = getCharacterParts()
-	NearbyLadders100 = scanLaddersIn100Studs(root and root.Position)
-	notify("noxass hub", "Đã chọn Chân nhện! Quét 100 stud mỗi 2s.", 2.5)
+	NearbyLadders55 = scanLaddersIn55Studs(root and root.Position)
+	notify("noxass hub", "Đã chọn Chân nhện! Quét 55 stud mỗi 2s.", 2.5)
 end)
 
 MorphActionBtn.MouseButton1Click:Connect(function()
@@ -1709,12 +1707,12 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	local headPos = (head and head.Position) or (rootPos + Vector3.new(0, 2.2, 0))
 	local farAimPoint, currentAimDir = getCrosshairAimData()
 
-	-- Quet 100 stud moi 2s (khong lag)
+	-- Quet 55 stud moi 2s (khong lag)
 	if State.SelectedMorph == "spider" then
 		SpiderScanAccum += dt
 		if SpiderScanAccum >= CONFIG.SpiderScanInterval then
 			SpiderScanAccum = 0
-			NearbyLadders100 = scanLaddersIn100Studs(rootPos)
+			NearbyLadders55 = scanLaddersIn55Studs(rootPos)
 		end
 	end
 
@@ -2013,4 +2011,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Quét 100 stud/2s & 1 chân 3 đốt mượt!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Quét 55 stud/2s & kéo đủ 3 đốt!", 3.5)
