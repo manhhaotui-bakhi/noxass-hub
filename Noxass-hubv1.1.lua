@@ -64,11 +64,12 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Quet 200 stud moi 1.5s + quay thang thang doi dien nhan vat (khong nam ngang)
+	-- Quet 200 stud moi 1.5s + quay thang thang dung & cheo cheo ti
 	SpiderScanInterval = 1.5,
 	SpiderScanRadius = 200.0,
 	FrontDistance = 7.5,
-	VerticalStandHeight = 14.0,
+	BaseHeight = 5.5,
+	DiagonalTiltAngle = math.rad(22), -- cheo cheo ti (~22 do)
 	LegSmoothLerp = 0.25,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
@@ -641,7 +642,7 @@ local function applyCameraState()
 	end)
 end
 
--- =================== QUET 200 STUD MOI 1.5S & QUAY THANG THANG DOI DIEN NHAN VAT ===================
+-- =================== QUET 200 STUD MOI 1.5S & QUAY THANG THANG DUNG + CHEO CHEO ===================
 local function scanLaddersIn200Studs(rootPos)
 	local found = {}
 	local seen = {}
@@ -695,18 +696,18 @@ local function prepareLadderForMorph(part)
 	end
 end
 
--- Quay thang thang doi dien truoc mat nhan vat (dung thang len, khong nam ngang)
-local function computeFacingStandCFrame(rootPos, yaw)
+-- Quay thang thang dung doi dien truoc mat nhan vat + nghieng cheo cheo ti
+local function computeUprightDiagonalCFrame(rootPos, yaw)
 	local forwardXZ = Vector3.new(-math.sin(yaw), 0, -math.cos(yaw)).Unit
-	local p0 = rootPos + (forwardXZ * CONFIG.FrontDistance) + Vector3.new(0, 0.5, 0)
-	local p1 = p0 + Vector3.new(0, CONFIG.VerticalStandHeight, 0)
-	local mid = (p0 + p1) * 0.5
-	return CFrame.lookAt(mid, p1)
+	local rightXZ = Vector3.new(math.cos(yaw), 0, -math.sin(yaw)).Unit
+	local anchorPos = rootPos + (forwardXZ * CONFIG.FrontDistance) + Vector3.new(0, CONFIG.BaseHeight, 0)
+	local faceCf = CFrame.lookAt(anchorPos, anchorPos + forwardXZ)
+	return faceCf * CFrame.Angles(0, 0, math.pi * 0.5) * CFrame.Angles(CONFIG.DiagonalTiltAngle, 0, rightXZ:Dot(forwardXZ))
 end
 
 local function updateFirstLegSmooth(rootPos, yaw)
 	if not FirstLegLadderPart or not FirstLegLadderPart.Parent then return end
-	local desiredCf = computeFacingStandCFrame(rootPos, yaw)
+	local desiredCf = computeUprightDiagonalCFrame(rootPos, yaw)
 	if not CurrentLegCf then
 		CurrentLegCf = desiredCf
 	else
@@ -796,9 +797,9 @@ local function toggleFirstLegMorph()
 
 	local lv = root.CFrame.LookVector
 	local yaw = math.atan2(-lv.X, -lv.Z)
-	CurrentLegCf = computeFacingStandCFrame(root.Position, yaw)
+	CurrentLegCf = computeUprightDiagonalCFrame(root.Position, yaw)
 	updateFirstLegSmooth(root.Position, yaw)
-	notify("noxass hub", "Đã quay thang thẳng đối diện nhân vật!", 2.5)
+	notify("noxass hub", "Đã quay thang thẳng đứng & chéo chéo nhẹ!", 2.5)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -1578,7 +1579,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	-- Cap nhat thang thang doi dien nhan vat
+	-- Cap nhat thang thang dung & cheo cheo ti
 	if State.FirstLegSegActive and FirstLegLadderPart and FirstLegLadderPart.Parent then
 		local yaw = 0
 		if root then
@@ -1873,4 +1874,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Quét 200 stud/1.5s, quay thang thẳng đối diện!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Thang thẳng đứng & chéo chéo nhẹ!", 3.5)
