@@ -64,13 +64,14 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Quet 14 stud khi bam + 1 dot/lan (khong quet dinh ky gay giat)
+	-- Quet 14 stud khi bam (bo chu ky 2s) + dot 1 & dot 2 thang net
 	SpiderScanRadius = 14.0,
-	SpiderLegSegments = 1,
-	LegOffsetForward = 2.8,
-	LegOffsetSide = 2.6,
-	LegBottomLift = -0.5,
-	Seg1PitchAngle = math.rad(28),
+	SpiderLegSegments = 2,
+	LegOffsetForward = 3.6,
+	LegOffsetSide = 3.2,
+	LegBottomLift = -1.2,
+	DiagonalOutAngle = math.rad(14),
+	Seg2PitchAngle = math.rad(-52),
 	LegSmoothLerp = 0.55,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
@@ -98,7 +99,7 @@ local State = {
 	BombControlActive = false,
 	OrbitalRunning = false,
 	PrimalRunning = false,
-	SelectedMorph = nil,
+	SelectedMorph = nil, -- nil | "spider"
 	FirstLegSegActive = false,
 }
 
@@ -110,7 +111,7 @@ local EspFolder = Instance.new("Folder")
 EspFolder.Name = "NoxassBombEspFolder"
 EspFolder.Parent = CoreGui
 
-local SpiderLegParts = {}
+local LegSegments = {} -- { { part = ..., scope = ..., length = ..., savedAnchors = ... } }
 local CurrentLegCfs = {}
 
 -- Bien Phao quy dao
@@ -167,9 +168,9 @@ local function getCharacterParts()
 	return char, root, head, hum
 end
 
-local function isPartInSpiderLeg(part)
+local function isPartInLegSegments(part)
 	if not part then return false end
-	for _, seg in ipairs(SpiderLegParts) do
+	for _, seg in ipairs(LegSegments) do
 		if part == seg.part then return true end
 		if seg.scope and part:IsDescendantOf(seg.scope) then return true end
 	end
@@ -188,7 +189,7 @@ end
 
 local function isIgnoredWorldPart(part)
 	if not part or not part:IsA("BasePart") then return true end
-	if isPartInSpiderLeg(part) then return true end
+	if isPartInLegSegments(part) then return true end
 	local char = LocalPlayer.Character
 	if char and part:IsDescendantOf(char) then return true end
 	if isPlayerCharacterPart(part) then return true end
@@ -213,8 +214,7 @@ local function isIgnoredLadderZone(obj)
 		or string.find(s, "plot") or string.find(s, "pad") or string.find(s, "spawn")
 		or string.find(s, "box") or string.find(s, "hitbox") or string.find(s, "trigger")
 		or string.find(s, "touch") or string.find(s, "detector") or string.find(s, "gui")
-		or string.find(s, "billboard") or string.find(s, "text") or string.find(s, "baseplate")
-		or string.find(s, "terrain") or string.find(s, "ground") or string.find(s, "floor") then
+		or string.find(s, "billboard") or string.find(s, "text") then
 		return true
 	end
 
@@ -223,7 +223,7 @@ local function isIgnoredLadderZone(obj)
 		if target.Transparency >= 0.45 then
 			return true
 		end
-		for _, desc in ipairs(obj:GetChildren()) do
+		for _, desc in ipairs(obj:GetDescendants()) do
 			if desc:IsA("BillboardGui") or desc:IsA("SurfaceGui") or desc:IsA("TextLabel") or desc:IsA("ProximityPrompt") then
 				return true
 			end
@@ -239,8 +239,6 @@ local function isLadderObject(obj)
 	local s = getCombinedName(obj)
 	return string.find(s, "ladder") or string.find(s, "truss") or string.find(s, "thang")
 		or string.find(s, "cau thang") or string.find(s, "cauthang")
-		or string.find(s, "step") or string.find(s, "rung") or string.find(s, "plank")
-		or string.find(s, "bridge") or string.find(s, "beam") or string.find(s, "rail")
 		or obj:GetAttribute("IsLadder") or obj:GetAttribute("Ladder")
 end
 
@@ -248,7 +246,7 @@ local function resolveLadderPart(obj)
 	if not obj then return nil end
 	if isIgnoredLadderZone(obj) then return nil end
 	if obj:IsA("BasePart") then
-		if isIgnoredWorldPart(obj) or obj.Size.Magnitude > 35 then return nil end
+		if isIgnoredWorldPart(obj) then return nil end
 		if isLadderObject(obj) then return obj end
 		if obj.Parent and obj.Parent ~= Workspace and not isIgnoredLadderZone(obj.Parent) and isLadderObject(obj.Parent) then
 			return obj
@@ -452,7 +450,7 @@ local function getCrosshairAimData()
 	local params = RaycastParams.new()
 	if char then
 		local filterList = { char }
-		for _, seg in ipairs(SpiderLegParts) do
+		for _, seg in ipairs(LegSegments) do
 			if seg.part then
 				table.insert(filterList, seg.part)
 			end
@@ -682,7 +680,7 @@ local function applyCameraState()
 	end)
 end
 
--- =================== QUET 14 STUD KHI BAM (KHONG AUTO-SCAN GIAT) & 1 DOT/LAN ===================
+-- =================== QUET 14 STUD KHI BAM (BO CHU KY 2S) & DOT 1 + DOT 2 THANG NET ===================
 local function scanSingleLadderIn14Studs(rootPos)
 	if not rootPos then return nil end
 	local bestPart = nil
@@ -690,12 +688,18 @@ local function scanSingleLadderIn14Studs(rootPos)
 
 	local function consider(obj)
 		local p = resolveLadderPart(obj)
-		if p then
+		if p and not LockedFromOrbit[p] then
 			local d = (p.Position - rootPos).Magnitude
 			if d <= CONFIG.SpiderScanRadius and d < bestDist then
 				bestDist = d
 				bestPart = p
 			end
+		end
+	end
+
+	for _, entry in ipairs(Bombs) do
+		if entry.part and isLadderObject(entry.part) then
+			consider(entry.part)
 		end
 	end
 
@@ -731,10 +735,9 @@ local function prepareLadderForMorph(part)
 			elseif desc:IsA("BasePart") then
 				savedAnchors[desc] = desc.Anchored
 				pcall(function()
+					desc.CanCollide = false
 					desc.AssemblyLinearVelocity = Vector3.zero
 					desc.AssemblyAngularVelocity = Vector3.zero
-					desc.CanCollide = false
-					desc.Anchored = true
 				end)
 			end
 		end
@@ -752,61 +755,79 @@ local function prepareLadderForMorph(part)
 end
 
 local function getLadderLength(part, scope)
-	local len = 10
+	local lenY = 12
 	if scope and scope:IsA("Model") then
 		local ok, _, size = pcall(function()
 			return scope:GetBoundingBox()
 		end)
 		if ok and size then
-			len = math.max(size.X, size.Y, size.Z)
+			lenY = math.max(size.X, size.Y, size.Z)
 		end
 	end
 	if part and part:IsA("BasePart") then
-		len = math.max(len, part.Size.X, part.Size.Y, part.Size.Z)
+		lenY = math.max(lenY, part.Size.X, part.Size.Y, part.Size.Z)
 	end
-	return math.clamp(len, 4, 24)
+	return math.max(lenY, 4)
 end
 
-local function computeFirstLegCFrame(rootPos, yaw, len)
-	local forwardXZ = Vector3.new(-math.sin(yaw), 0, -math.cos(yaw)).Unit
-	local rightXZ = Vector3.new(math.cos(yaw), 0, -math.sin(yaw)).Unit
-	local outDirXZ = ((rightXZ * 0.72) + (forwardXZ * 0.69)).Unit
-
-	local faceTowardView = Vector3.new(-outDirXZ.X, 0, -outDirXZ.Z)
-	if faceTowardView.Magnitude < 0.05 then
-		faceTowardView = -forwardXZ
-	else
-		faceTowardView = faceTowardView.Unit
-	end
-
-	local basePos = rootPos
-		+ (forwardXZ * CONFIG.LegOffsetForward)
-		+ (rightXZ * CONFIG.LegOffsetSide)
-		+ Vector3.new(0, CONFIG.LegBottomLift, 0)
-
-	local pitch = CONFIG.Seg1PitchAngle
-	local segAxis = ((outDirXZ * math.cos(pitch)) + (Vector3.new(0, 1, 0) * math.sin(pitch))).Unit
-
-	local lookDir = faceTowardView - (segAxis * segAxis:Dot(faceTowardView))
+-- Dung thang thang net & quay cac thanh ngang doi dien mat nguoi choi/camera
+local function buildSegmentCFrameFromBase(basePos, segUpDir, faceToPlayer, fallbackForward, lenY)
+	local lookDir = (faceToPlayer - segUpDir * segUpDir:Dot(faceToPlayer))
 	if lookDir.Magnitude < 0.05 then
-		lookDir = forwardXZ
+		lookDir = fallbackForward
 	else
 		lookDir = lookDir.Unit
 	end
 
-	local rungAxis = lookDir:Cross(segAxis).Unit
+	local rungAxis = lookDir:Cross(segUpDir).Unit
 	local actualUp = rungAxis:Cross(lookDir).Unit
 	local backVec = -lookDir
 
-	local centerPos = basePos + (actualUp * (len * 0.5))
-	return CFrame.fromMatrix(centerPos, rungAxis, actualUp, backVec)
+	local centerPos = basePos + (actualUp * (lenY * 0.5))
+	local topPos = basePos + (actualUp * lenY)
+	return CFrame.fromMatrix(centerPos, rungAxis, actualUp, backVec), topPos
+end
+
+local function computeLegCFrames(rootPos, yaw)
+	local forwardXZ = Vector3.new(-math.sin(yaw), 0, -math.cos(yaw)).Unit
+	local rightXZ = Vector3.new(math.cos(yaw), 0, -math.sin(yaw)).Unit
+
+	local outDirXZ = ((rightXZ * 0.72) + (forwardXZ * 0.69)).Unit
+	local seg1Up = ((Vector3.new(0, 1, 0) * math.cos(CONFIG.DiagonalOutAngle)) + (outDirXZ * math.sin(CONFIG.DiagonalOutAngle))).Unit
+
+	local faceToPlayer = Vector3.new(-outDirXZ.X, 0, -outDirXZ.Z)
+	if faceToPlayer.Magnitude < 0.05 then
+		faceToPlayer = -forwardXZ
+	else
+		faceToPlayer = faceToPlayer.Unit
+	end
+
+	local results = {}
+	local basePos1 = rootPos
+		+ (forwardXZ * CONFIG.LegOffsetForward)
+		+ (rightXZ * CONFIG.LegOffsetSide)
+		+ Vector3.new(0, CONFIG.LegBottomLift, 0)
+
+	local seg1 = LegSegments[1]
+	local len1 = seg1 and seg1.length or 12
+	local cf1, topPos1 = buildSegmentCFrameFromBase(basePos1, seg1Up, faceToPlayer, forwardXZ, len1)
+	results[1] = cf1
+
+	if #LegSegments >= 2 then
+		local seg2 = LegSegments[2]
+		local len2 = seg2 and seg2.length or 12
+		-- Dot 2 gap khuyu ra ngoai va vuon dai tu dau tren dot 1
+		local bendAngle = CONFIG.DiagonalOutAngle - CONFIG.Seg2PitchAngle
+		local seg2Up = ((Vector3.new(0, 1, 0) * math.cos(bendAngle)) + (outDirXZ * math.sin(bendAngle))).Unit
+		local cf2 = buildSegmentCFrameFromBase(topPos1, seg2Up, faceToPlayer, forwardXZ, len2)
+		results[2] = cf2
+	end
+
+	return results
 end
 
 local function applyLadderCFrameDirect(part, scope, cf)
-	if not part or not part.Parent then return end
 	pcall(function()
-		part.AssemblyLinearVelocity = Vector3.zero
-		part.AssemblyAngularVelocity = Vector3.zero
 		if scope and scope:IsA("Model") then
 			if scope.PrimaryPart then
 				local rel = scope.PrimaryPart.CFrame:ToObjectSpace(part.CFrame)
@@ -816,9 +837,13 @@ local function applyLadderCFrameDirect(part, scope, cf)
 			end
 		end
 		part.CFrame = cf
+		if not part.Anchored then
+			part.AssemblyLinearVelocity = Vector3.zero
+			part.AssemblyAngularVelocity = Vector3.zero
+		end
 		if scope then
 			for _, desc in ipairs(scope:GetDescendants()) do
-				if desc:IsA("BasePart") then
+				if desc:IsA("BasePart") and not desc.Anchored then
 					desc.AssemblyLinearVelocity = Vector3.zero
 					desc.AssemblyAngularVelocity = Vector3.zero
 				end
@@ -827,24 +852,25 @@ local function applyLadderCFrameDirect(part, scope, cf)
 	end)
 end
 
-local function updateFirstLegSmooth(rootPos, yaw)
-	local seg = SpiderLegParts[1]
-	if not seg or not seg.part or not seg.part.Parent then return end
-	local desiredCf = computeFirstLegCFrame(rootPos, yaw, seg.length or 10)
-	local curCf = CurrentLegCfs[1]
-	local nextCf = curCf and curCf:Lerp(desiredCf, CONFIG.LegSmoothLerp) or desiredCf
-	CurrentLegCfs[1] = nextCf
-	applyLadderCFrameDirect(seg.part, seg.scope, nextCf)
+local function updateLegSegmentsSmooth(rootPos, yaw)
+	if #LegSegments == 0 then return end
+	local desiredCfs = computeLegCFrames(rootPos, yaw)
+	for idx, seg in ipairs(LegSegments) do
+		if seg.part and seg.part.Parent and desiredCfs[idx] then
+			local curCf = CurrentLegCfs[idx]
+			local nextCf = curCf and curCf:Lerp(desiredCfs[idx], CONFIG.LegSmoothLerp) or desiredCfs[idx]
+			CurrentLegCfs[idx] = nextCf
+			applyLadderCFrameDirect(seg.part, seg.scope, nextCf)
+		end
+	end
 end
 
-local function releaseSpiderLegSegments()
-	for _, seg in ipairs(SpiderLegParts) do
+local function releaseAllLegSegments()
+	for _, seg in ipairs(LegSegments) do
 		if seg.savedAnchors then
 			for pObj, wasAnchored in pairs(seg.savedAnchors) do
 				if pObj and pObj.Parent and pObj:IsA("BasePart") then
 					pcall(function()
-						pObj.AssemblyLinearVelocity = Vector3.zero
-						pObj.AssemblyAngularVelocity = Vector3.zero
 						pObj.Anchored = wasAnchored or false
 						pObj.CanCollide = true
 					end)
@@ -862,7 +888,7 @@ local function releaseSpiderLegSegments()
 			end
 		end
 	end
-	table.clear(SpiderLegParts)
+	table.clear(LegSegments)
 	table.clear(CurrentLegCfs)
 end
 
@@ -872,10 +898,11 @@ local function toggleFirstLegMorph()
 		return
 	end
 
-	if State.FirstLegSegActive then
+	-- Da du 2 dot thi bam tiep se nha ca 2 dot
+	if State.FirstLegSegActive and #LegSegments >= CONFIG.SpiderLegSegments then
 		State.FirstLegSegActive = false
-		releaseSpiderLegSegments()
-		notify("noxass hub", "Đã nhả đốt 1.", 2.5)
+		releaseAllLegSegments()
+		notify("noxass hub", "Đã nhả cả 2 đốt thang.", 2.5)
 		return
 	end
 
@@ -883,11 +910,16 @@ local function toggleFirstLegMorph()
 	if not root then return end
 	local p = scanSingleLadderIn14Studs(root.Position)
 	if not p then
-		notify("noxass hub", "Không có thang nào trong vùng 14 stud!", 2.5)
+		if #LegSegments > 0 then
+			State.FirstLegSegActive = false
+			releaseAllLegSegments()
+			notify("noxass hub", "Hết thang trong 14 stud, đã nhả đốt hiện tại.", 2.5)
+		else
+			notify("noxass hub", "Không có thang nào trong vùng 14 stud!", 2.5)
+		end
 		return
 	end
 
-	releaseSpiderLegSegments()
 	local scope = getLadderScope(p)
 	LockedFromOrbit[p] = true
 	removeBombEntry(p)
@@ -899,21 +931,23 @@ local function toggleFirstLegMorph()
 			end
 		end
 	end
+
 	local anchors = prepareLadderForMorph(p)
-	local len = getLadderLength(p, scope)
-	table.insert(SpiderLegParts, {
+	local lenY = getLadderLength(p, scope)
+	table.insert(LegSegments, {
 		part = p,
 		scope = scope,
-		length = len,
+		length = lenY,
 		savedAnchors = anchors,
 	})
 
 	State.FirstLegSegActive = true
 	local lv = root.CFrame.LookVector
 	local yaw = math.atan2(-lv.X, -lv.Z)
-	CurrentLegCfs[1] = computeFirstLegCFrame(root.Position, yaw, len)
-	updateFirstLegSmooth(root.Position, yaw)
-	notify("noxass hub", "Đã dựng 1 đốt thang (tầm 14 stud)!", 2.5)
+	local targetCfs = computeLegCFrames(root.Position, yaw)
+	CurrentLegCfs[#LegSegments] = targetCfs[#LegSegments]
+	updateLegSegmentsSmooth(root.Position, yaw)
+	notify("noxass hub", "Đã nối đốt thứ " .. tostring(#LegSegments) .. "/" .. tostring(CONFIG.SpiderLegSegments) .. " (14 stud)!", 2.5)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -1139,7 +1173,7 @@ SpiderOptionBtn.MouseButton1Click:Connect(function()
 	State.TransformPickerOpen = false
 	MorphPickerFrame.Visible = false
 	MorphActionBtn.Visible = true
-	notify("noxass hub", "Đã chọn Chân nhện (1 đốt/lần, tầm 14 stud)!", 2.5)
+	notify("noxass hub", "Đã chọn Chân nhện! Bấm Biến hóa để nối đốt 1 & 2 (14 stud).", 2.5)
 end)
 
 MorphActionBtn.MouseButton1Click:Connect(function()
@@ -1682,14 +1716,14 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	local headPos = (head and head.Position) or (rootPos + Vector3.new(0, 2.2, 0))
 	local farAimPoint, currentAimDir = getCrosshairAimData()
 
-	-- Cap nhat 1 dot thang (khong quet dinh ky gay giat)
-	if State.FirstLegSegActive and #SpiderLegParts > 0 then
+	-- Bo chu ky quet 2s; chi cap nhat thang thang net khi da kich hoat
+	if State.FirstLegSegActive and #LegSegments > 0 then
 		local yaw = 0
 		if root then
 			local lv = root.CFrame.LookVector
 			yaw = math.atan2(-lv.X, -lv.Z)
 		end
-		updateFirstLegSmooth(rootPos, yaw)
+		updateLegSegmentsSmooth(rootPos, yaw)
 	end
 
 	if State.BombControlActive then
@@ -1966,7 +2000,7 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	State.OrbitalRunning = false
 	State.PrimalRunning = false
 	State.FirstLegSegActive = false
-	releaseSpiderLegSegments()
+	releaseAllLegSegments()
 	OrbitalTargetRoot = nil
 	PrimalTargetRoot = nil
 	clearOrbitalMover()
@@ -1977,4 +2011,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng! 1 đốt/lần, tầm 14 stud, không tự quét giật!", 3.5)
+notify("noxass hub", "Sẵn sàng! Đốt 1 & 2 (14 stud), bỏ quét 2s!", 3.5)
