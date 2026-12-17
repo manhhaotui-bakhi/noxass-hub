@@ -64,13 +64,13 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Quet 200 stud moi 1.5s + thang dung thang cheo + thanh ngang doi dien nhan vat
+	-- Quet 200 stud moi 1.5s + thanh ngang doi dien nhan vat + vươn len/cheo giong vid
 	SpiderScanInterval = 1.5,
 	SpiderScanRadius = 200.0,
-	LegOffsetForward = 3.5,
+	LegOffsetForward = 3.6,
 	LegOffsetSide = 3.2,
 	LegBottomLift = -1.2,
-	DiagonalOutAngle = math.rad(28),
+	DiagonalOutAngle = math.rad(24),
 	LegSmoothLerp = 0.35,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
@@ -643,7 +643,7 @@ local function applyCameraState()
 	end)
 end
 
--- =================== QUET 200 STUD MOI 1.5S & THANG DUNG THANG CHEO + THANH NGANG DOI DIEN ===================
+-- =================== QUET 200 STUD MOI 1.5S & THANH NGANG DOI DIEN + VƯƠN LEN/CHEO GIONG VID ===================
 local function scanLaddersIn200Studs(rootPos)
 	local found = {}
 	local seen = {}
@@ -713,24 +713,26 @@ local function getLadderLength(part, scope)
 	return lenY
 end
 
--- Dung thang thang len/nghieng cheo va quay thanh ngang doi dien voi nhan vat
+-- Chieu dai thang vươn len tren + nghieng cheo ra ngoai, mat thanh ngang quay doi dien nhan vat
 local function computeUprightLadderCFrame(rootPos, yaw, part, scope)
 	local forwardXZ = Vector3.new(-math.sin(yaw), 0, -math.cos(yaw)).Unit
 	local rightXZ = Vector3.new(math.cos(yaw), 0, -math.sin(yaw)).Unit
 
-	-- Huong vươn len tren va nghieng cheo ra ngoai
-	local outDirXZ = ((rightXZ * 0.72) + (forwardXZ * 0.69)).Unit
+	-- Chieu dai thang vươn len tren va cheo nhe ra ngoai
+	local outDirXZ = ((rightXZ * 0.75) + (forwardXZ * 0.66)).Unit
 	local legUp = ((Vector3.new(0, 1, 0) * math.cos(CONFIG.DiagonalOutAngle)) + (outDirXZ * math.sin(CONFIG.DiagonalOutAngle))).Unit
 
-	-- Mat thanh ngang doi dien ve phia nhan vat (huong ve rootPos)
+	-- Mat thanh ngang quay thang ve phia nhan vat (ngang voi goc nhin cua nhan vat)
 	local toPlayerXZ = Vector3.new(-forwardXZ.X, 0, -forwardXZ.Z).Unit
-	local ladderRight = legUp:Cross(toPlayerXZ)
-	if ladderRight.Magnitude < 0.05 then
-		ladderRight = rightXZ
+	local ladderFront = toPlayerXZ - (legUp * legUp:Dot(toPlayerXZ))
+	if ladderFront.Magnitude < 0.05 then
+		ladderFront = rightXZ
 	else
-		ladderRight = ladderRight.Unit
+		ladderFront = ladderFront.Unit
 	end
-	local ladderFront = ladderRight:Cross(legUp).Unit
+
+	-- Truc ngang cua cac thanh bac thang (vuong goc voi ca legUp va ladderFront)
+	local rungAxis = legUp:Cross(ladderFront).Unit
 
 	local lenY = getLadderLength(part, scope)
 	local bottomPos = rootPos
@@ -739,8 +741,8 @@ local function computeUprightLadderCFrame(rootPos, yaw, part, scope)
 		+ Vector3.new(0, CONFIG.LegBottomLift, 0)
 	local centerPos = bottomPos + (legUp * (lenY * 0.5))
 
-	-- CFrame.fromMatrix: X = ladderRight, Y = legUp (chieu cao thang), Z = -ladderFront
-	return CFrame.fromMatrix(centerPos, ladderRight, legUp, -ladderFront)
+	-- X = rungAxis (cac thanh bac thang), Y = legUp (2 thanh doc vươn len), Z = -ladderFront (mat thang doi dien nhan vat)
+	return CFrame.fromMatrix(centerPos, rungAxis, legUp, -ladderFront)
 end
 
 local function applyLadderCFrameDirect(part, scope, cf)
@@ -843,7 +845,7 @@ local function toggleFirstLegMorph()
 	local yaw = math.atan2(-lv.X, -lv.Z)
 	CurrentLegCf = computeUprightLadderCFrame(root.Position, yaw, FirstLegLadderPart, FirstLegLadderScope)
 	updateFirstLegSmooth(root.Position, yaw)
-	notify("noxass hub", "Đã dựng thang thẳng lên & quay thanh ngang đối diện!", 2.5)
+	notify("noxass hub", "Thanh ngang đối diện nhân vật & vươn lên chuẩn!", 2.5)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -1623,7 +1625,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	-- Cap nhat thang dung thang len/nghieng cheo & thanh ngang doi dien nhan vat
+	-- Cap nhat thanh ngang doi dien nhan vat & vươn len/cheo giong vid
 	if State.FirstLegSegActive and FirstLegLadderPart and FirstLegLadderPart.Parent then
 		local yaw = 0
 		if root then
@@ -1918,4 +1920,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Dựng thang thẳng lên & thanh ngang đối diện!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Thanh ngang đối diện & vươn lên chuẩn!", 3.5)
