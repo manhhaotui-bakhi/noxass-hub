@@ -68,15 +68,15 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Bien hinh Chan nhen 12 thang (4 chan x 3 dot giong video)
+	-- Bien hinh Chan nhen 12 thang (4 chan xoe rong xa 4 huong)
 	SpiderRequiredLadders = 12,
 	SpiderLegCount = 4,
 	SpiderSegmentsPerLeg = 3,
-	SpiderLiftHeight = 11.0,
-	SpiderLegSpan = 19.0,
+	SpiderLiftHeight = 10.0,
+	SpiderLegSpan = 32.0,
 	SpiderStepHeight = 5.5,
-	SpiderStepSpeed = 9.0,
-	SpiderWalkSpeed = 22,
+	SpiderStepSpeed = 10.0,
+	SpiderWalkSpeed = 24,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -104,7 +104,7 @@ local State = {
 	OrbitalRunning = false,
 	PrimalRunning = false,
 	SelectedMorph = nil, -- nil | "spider"
-	SpiderTransformed = false, -- true khi da xep 12 thang thanh 4 chan nhen
+	SpiderTransformed = false, -- true khi da tach 12 thang thanh 4 chan nhen
 	SpiderStanding = false, -- true khi bam nhay de nhac chan nhen & nhan vat len
 }
 
@@ -655,7 +655,7 @@ local function applyCameraState()
 	end)
 end
 
--- =================== DEM THANG TRONG VUNG QUY DAO & CHAN NHEN DUNG VOM ===================
+-- =================== DEM THANG TRONG VUNG QUY DAO & TACH ROI 4 CHAN NHEN ===================
 local function isPartInOrbitZone(part, rootPos)
 	if not part or not part.Parent or not rootPos then return false end
 	local pos = part.Position
@@ -693,6 +693,34 @@ local function scanLaddersInOrbitZone(rootPos)
 	end
 
 	return found
+end
+
+local function detachPartConstraints(part)
+	if not part then return end
+	local scope = (part.Parent and (part.Parent:IsA("Model") or part.Parent:IsA("Tool"))) and part.Parent or part
+	for _, desc in ipairs(scope:GetDescendants()) do
+		if desc:IsA("Weld") or desc:IsA("WeldConstraint") or desc:IsA("ManualWeld")
+			or desc:IsA("Motor6D") or desc:IsA("BodyMover") or desc:IsA("Constraint") then
+			pcall(function() desc:Destroy() end)
+		end
+	end
+end
+
+local function placeSegmentBetween(part, a, b, width, depth)
+	local delta = b - a
+	local len = math.max(1.0, delta.Magnitude)
+	local mid = (a + b) * 0.5
+	local lookCf = CFrame.lookAt(mid, b)
+	local cf = lookCf * CFrame.Angles(math.pi * 0.5, 0, 0)
+	pcall(function()
+		part.Anchored = true
+		part.CanCollide = false
+		part.Size = Vector3.new(width, len, depth)
+		part.CFrame = cf
+		if part.Parent and part.Parent:IsA("Model") and part.Parent.PrimaryPart == part then
+			part.Parent:PivotTo(cf)
+		end
+	end)
 end
 
 local function setSpiderCharacterState(transformed, standing)
@@ -742,6 +770,74 @@ local function releaseMorphedLadders()
 	table.clear(SpiderLegsData)
 end
 
+local function updateSpiderLegsAnimation(dt, root, rootPos, moveDir, yaw)
+	if not State.SpiderTransformed or #SpiderLegsData == 0 then return end
+
+	local char = LocalPlayer.Character
+	local params = RaycastParams.new()
+	if char then
+		local filterList = { char }
+		for _, lp in ipairs(MorphedLadders) do
+			table.insert(filterList, lp)
+		end
+		params.FilterDescendantsInstances = filterList
+		params.FilterType = Enum.RaycastFilterType.Exclude
+	end
+
+	local isMoving = moveDir and moveDir.Magnitude > 0.05
+	SpiderAnimTime += dt * (isMoving and CONFIG.SpiderStepSpeed or 2.2)
+
+	local topHub = rootPos + Vector3.new(0, State.SpiderStanding and 4.0 or 0.5, 0)
+
+	for _, leg in ipairs(SpiderLegsData) do
+		local worldAngle = leg.baseAngle + (yaw * 0.35)
+		local dirXZ = Vector3.new(math.cos(worldAngle), 0, math.sin(worldAngle))
+
+		local strideOffset = (State.SpiderStanding and isMoving) and (dirXZ * (math.sin(SpiderAnimTime + leg.phaseOffset) * 5.0)) or Vector3.zero
+		local probeOrigin = rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, 22, 0)
+		local ray = Workspace:Raycast(probeOrigin, Vector3.new(0, -65, 0), params)
+		local groundPos = ray and ray.Position or (rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, -2.5, 0))
+
+		if State.SpiderStanding and isMoving then
+			if (groundPos - leg.nextFootPos).Magnitude > 2.5 and not leg.stepping then
+				leg.stepping = true
+				leg.stepProgress = 0
+				leg.prevFootPos = leg.footPos
+				leg.nextFootPos = groundPos
+			end
+			if leg.stepping then
+				leg.stepProgress = math.min(1, leg.stepProgress + dt * CONFIG.SpiderStepSpeed)
+				local t = leg.stepProgress
+				local lift = math.sin(t * math.pi) * CONFIG.SpiderStepHeight
+				leg.footPos = leg.prevFootPos:Lerp(leg.nextFootPos, t) + Vector3.new(0, lift, 0)
+				if t >= 1 then
+					leg.stepping = false
+				end
+			else
+				leg.footPos = leg.footPos:Lerp(groundPos, math.min(1, dt * 12))
+			end
+		else
+			leg.stepping = false
+			leg.stepProgress = 1
+			leg.footPos = groundPos
+		end
+
+		-- Tach han 4 chan ra 4 huong (32 stud), xoe rong ro ret
+		local p0 = topHub + (dirXZ * 2.5)
+		local p1 = rootPos + (dirXZ * (CONFIG.SpiderLegSpan * 0.45)) + Vector3.new(0, State.SpiderStanding and 18.0 or 12.0, 0)
+		local p2 = rootPos + (dirXZ * (CONFIG.SpiderLegSpan * 0.85)) + Vector3.new(0, State.SpiderStanding and 10.5 or 6.0, 0)
+		local p3 = leg.footPos
+
+		local joints = { p0, p1, p2, p3 }
+		for sIdx = 1, #leg.segments do
+			local segPart = leg.segments[sIdx]
+			if segPart and segPart.Parent then
+				placeSegmentBetween(segPart, joints[sIdx], joints[sIdx + 1], 1.7, 1.3)
+			end
+		end
+	end
+end
+
 local function activateSpiderMorphWith12Ladders(laddersList)
 	local char, root = getCharacterParts()
 	if not char or not root then return end
@@ -754,6 +850,7 @@ local function activateSpiderMorphWith12Ladders(laddersList)
 		table.insert(MorphedLadders, lp)
 		LockedFromOrbit[lp] = true
 		removeBombEntry(lp)
+		detachPartConstraints(lp)
 		pcall(function()
 			lp.Anchored = true
 			lp.CanCollide = false
@@ -762,7 +859,7 @@ local function activateSpiderMorphWith12Ladders(laddersList)
 		end)
 	end
 
-	-- Tach 4 chan nhện xòe 4 góc (45, 135, 225, 315 độ), mỗi chân 3 đốt thang
+	-- Tach 4 chan xoe 4 goc (45, 135, 225, 315 do), moi chan 3 thang
 	local idx = 0
 	for legIdx = 1, CONFIG.SpiderLegCount do
 		local angle = (((legIdx - 1) / CONFIG.SpiderLegCount) * math.pi * 2) + (math.pi * 0.25)
@@ -790,7 +887,8 @@ local function activateSpiderMorphWith12Ladders(laddersList)
 	State.SpiderStanding = false
 	SpiderAnimTime = 0
 	setSpiderCharacterState(true, false)
-	notify("noxass hub", "Đã xếp 4 chân nhện! Bấm Nhảy để nhấc lên.", 3)
+	updateSpiderLegsAnimation(0.016, root, root.Position, Vector3.zero, 0)
+	notify("noxass hub", "Đã tách 12 thang thành 4 chân (mỗi chân 3 thang)! Bấm Nhảy để nhấc lên.", 3)
 end
 
 local function toggleMorphAction()
@@ -1603,8 +1701,28 @@ CloseBtn.MouseButton1Click:Connect(function()
 	MorphPickerFrame.Visible = false
 end)
 
--- =================== VONG LAP CAMERA RENDERSTEPPED ===================
-trackConnection(RunService.RenderStepped:Connect(function()
+-- =================== VONG LAP RENDERSTEPPED (CAM BOM + TACH CHAN NHEN) ===================
+trackConnection(RunService.RenderStepped:Connect(function(dt)
+	if State.SpiderTransformed and #SpiderLegsData > 0 then
+		local char, root, head, hum = getCharacterParts()
+		if char and (root or head) then
+			local rootPos = (root and root.Position) or head.Position
+			local yaw = 0
+			if root then
+				local lv = root.CFrame.LookVector
+				yaw = math.atan2(-lv.X, -lv.Z)
+			end
+			local flatMove = Vector3.zero
+			if hum then
+				local md = hum.MoveDirection
+				if md.Magnitude > 0.05 then
+					flatMove = Vector3.new(md.X, 0, md.Z).Unit
+				end
+			end
+			updateSpiderLegsAnimation(dt, root, rootPos, flatMove, yaw)
+		end
+	end
+
 	if not State.BombControlActive then return end
 	if not ControlledBombPart or not ControlledBombPart.Parent then return end
 
@@ -1624,104 +1742,18 @@ trackConnection(RunService.RenderStepped:Connect(function()
 	end)
 end))
 
--- =================== 4 CHAN NHEN DANG VOM CAO GIONG VIDEO ===================
-local function placeSegmentBetween(part, a, b, width, depth)
-	local delta = b - a
-	local len = math.max(1.0, delta.Magnitude)
-	local mid = (a + b) * 0.5
-	local lookCf = CFrame.lookAt(mid, b)
-	-- Xoay quanh truc X 90 do de truc Y (chieu dai thang) noi thang tu a den b
-	local cf = lookCf * CFrame.Angles(math.pi * 0.5, 0, 0)
-	pcall(function()
-		part.Anchored = true
-		part.CanCollide = false
-		part.Size = Vector3.new(width, len, depth)
-		part.CFrame = cf
-	end)
-end
-
-local function updateSpiderLegsAnimation(dt, root, rootPos, moveDir, yaw)
-	if not State.SpiderTransformed or #SpiderLegsData == 0 then return end
-
-	local char = LocalPlayer.Character
-	local params = RaycastParams.new()
-	if char then
-		local filterList = { char }
-		for _, lp in ipairs(MorphedLadders) do
-			table.insert(filterList, lp)
-		end
-		params.FilterDescendantsInstances = filterList
-		params.FilterType = Enum.RaycastFilterType.Exclude
-	end
-
-	local isMoving = moveDir and moveDir.Magnitude > 0.05
-	SpiderAnimTime += dt * (isMoving and CONFIG.SpiderStepSpeed or 2.0)
-
-	-- Diem goc tren cao quanh nguoi (dang vom nhện)
-	local topHub = rootPos + Vector3.new(0, State.SpiderStanding and 4.0 or 1.2, 0)
-
-	for _, leg in ipairs(SpiderLegsData) do
-		local worldAngle = leg.baseAngle + (yaw * 0.4)
-		local dirXZ = Vector3.new(math.cos(worldAngle), 0, math.sin(worldAngle))
-
-		local strideOffset = (State.SpiderStanding and isMoving) and (dirXZ * (math.sin(SpiderAnimTime + leg.phaseOffset) * 4.5)) or Vector3.zero
-		local probeOrigin = rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, 16, 0)
-		local ray = Workspace:Raycast(probeOrigin, Vector3.new(0, -50, 0), params)
-		local groundPos = ray and ray.Position or (rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, -2.5, 0))
-
-		if State.SpiderStanding and isMoving then
-			if (groundPos - leg.nextFootPos).Magnitude > 2.5 and not leg.stepping then
-				leg.stepping = true
-				leg.stepProgress = 0
-				leg.prevFootPos = leg.footPos
-				leg.nextFootPos = groundPos
-			end
-			if leg.stepping then
-				leg.stepProgress = math.min(1, leg.stepProgress + dt * CONFIG.SpiderStepSpeed)
-				local t = leg.stepProgress
-				local lift = math.sin(t * math.pi) * CONFIG.SpiderStepHeight
-				leg.footPos = leg.prevFootPos:Lerp(leg.nextFootPos, t) + Vector3.new(0, lift, 0)
-				if t >= 1 then
-					leg.stepping = false
-				end
-			else
-				leg.footPos = leg.footPos:Lerp(groundPos, math.min(1, dt * 12))
-			end
-		else
-			leg.stepping = false
-			leg.stepProgress = 1
-			leg.footPos = leg.footPos:Lerp(groundPos, math.min(1, dt * 10))
-		end
-
-		-- Khop 3 dot giong dang vom nhện trong video: len dinh cao -> gap khuyu ra ngoai -> ha xuong dat
-		local p0 = topHub + (dirXZ * 1.4)
-		local p1 = rootPos + (dirXZ * (CONFIG.SpiderLegSpan * 0.40)) + Vector3.new(0, State.SpiderStanding and 18.0 or 12.5, 0)
-		local p2 = rootPos + (dirXZ * (CONFIG.SpiderLegSpan * 0.82)) + Vector3.new(0, State.SpiderStanding and 11.0 or 6.5, 0)
-		local p3 = leg.footPos
-
-		local joints = { p0, p1, p2, p3 }
-		for sIdx = 1, #leg.segments do
-			local segPart = leg.segments[sIdx]
-			if segPart and segPart.Parent then
-				placeSegmentBetween(segPart, joints[sIdx], joints[sIdx + 1], 1.7, 1.3)
-			end
-		end
-	end
-end
-
 -- =================== VONG LAP CHINH ===================
 local grabScanAccum = 0
 local espScanAccum = 0
 
 trackConnection(RunService.Heartbeat:Connect(function(dt)
-	local char, root, head, hum = getCharacterParts()
+	local char, root, head = getCharacterParts()
 	if not char or (not root and not head) then return end
 
 	local rootPos = (root and root.Position) or head.Position
 	local headPos = (head and head.Position) or (rootPos + Vector3.new(0, 2.2, 0))
 	local farAimPoint, currentAimDir = getCrosshairAimData()
 
-	-- Quet & cap nhat bo dem thang -/12 trong vung quy dao
 	if State.SelectedMorph == "spider" then
 		if State.SpiderTransformed then
 			updateLadderCounterBadge(CONFIG.SpiderRequiredLadders)
@@ -1731,24 +1763,6 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	-- Xu ly di chuyen & animation khi da tach 12 thang thanh 4 chan nhen
-	if State.SpiderTransformed then
-		local yaw = 0
-		if root then
-			local lv = root.CFrame.LookVector
-			yaw = math.atan2(-lv.X, -lv.Z)
-		end
-		local flatMove = Vector3.zero
-		if hum then
-			local md = hum.MoveDirection
-			if md.Magnitude > 0.05 then
-				flatMove = Vector3.new(md.X, 0, md.Z).Unit
-			end
-		end
-		updateSpiderLegsAnimation(dt, root, rootPos, flatMove, yaw)
-	end
-
-	-- Xu ly Dieu khien bom: di chuyen theo huong vuot cam + xich trai/phai
 	if State.BombControlActive then
 		if not ControlledBombPart or not ControlledBombPart.Parent or ControlledBombPart.Anchored then
 			exitBombControl(false)
@@ -2035,4 +2049,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Dáng 4 chân vòm 3 đốt giống video!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Tách 4 chân xa 32 stud + PivotTo!", 3.5)
