@@ -64,8 +64,8 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Quet khi bam (bo chu ky 2s) + dot 1 & dot 2 thang net
-	SpiderScanRadius = 22.0,
+	-- Quet gon nhe khi bam (bo chu ky 2s) + dot 1 & dot 2 thang net
+	SpiderScanRadius = 45.0,
 	SpiderLegSegments = 2,
 	LegOffsetForward = 3.6,
 	LegOffsetSide = 3.2,
@@ -217,12 +217,6 @@ local function isIgnoredLadderZone(obj)
 		or string.find(s, "billboard") or string.find(s, "text") then
 		return true
 	end
-
-	for _, desc in ipairs(obj:GetDescendants()) do
-		if desc:IsA("BillboardGui") or desc:IsA("SurfaceGui") or desc:IsA("TextLabel") or desc:IsA("ProximityPrompt") then
-			return true
-		end
-	end
 	return false
 end
 
@@ -235,86 +229,42 @@ local function hasLadderKeyword(obj)
 		or obj:GetAttribute("IsLadder") or obj:GetAttribute("Ladder")
 end
 
--- Nhan dang hinh dang thang: co nhieu thanh ngang xep deu doc theo mot truc (ke ca khi khong dat ten "ladder"/"thang")
-local function looksLikeLadderShape(container)
-	if not container or isIgnoredLadderZone(container) then return false end
-	if Players:GetPlayerFromCharacter(container) then return false end
-
-	local parts = {}
-	for _, d in ipairs(container:GetDescendants()) do
-		if d:IsA("BasePart") and not isIgnoredWorldPart(d) and d.Transparency < 0.85 then
-			local m = d.Size.Magnitude
-			if m >= 0.6 and m <= 28 then
-				table.insert(parts, d)
-			end
-		end
+-- Nhan dang nhanh nhat khong quet long nang tay
+local function getLadderScope(part)
+	if not part then return nil end
+	if part.Parent and (part.Parent:IsA("Model") or part.Parent:IsA("Folder") or part.Parent:IsA("Tool")) then
+		return part.Parent
 	end
-
-	if #parts < 4 then return false end
-
-	local minB, maxB = Vector3.new(math.huge, math.huge, math.huge), Vector3.new(-math.huge, -math.huge, -math.huge)
-	for _, p in ipairs(parts) do
-		local pos = p.Position
-		minB = Vector3.new(math.min(minB.X, pos.X), math.min(minB.Y, pos.Y), math.min(minB.Z, pos.Z))
-		maxB = Vector3.new(math.max(maxB.X, pos.X), math.max(maxB.Y, pos.Y), math.max(maxB.Z, pos.Z))
-	end
-
-	local span = maxB - minB
-	local maxSpan = math.max(span.X, span.Y, span.Z)
-	local minSpan = math.min(span.X, span.Y, span.Z)
-	if maxSpan < 3.0 or minSpan > 9.5 then return false end
-
-	local axisIdx = (span.X >= span.Y and span.X >= span.Z) and 1 or ((span.Y >= span.Z) and 2 or 3)
-	local coords = {}
-	for _, p in ipairs(parts) do
-		local c = (axisIdx == 1) and p.Position.X or ((axisIdx == 2) and p.Position.Y or p.Position.Z)
-		table.insert(coords, c)
-	end
-	table.sort(coords)
-
-	local distinctSteps = 1
-	for i = 2, #coords do
-		if (coords[i] - coords[i - 1]) >= 0.45 then
-			distinctSteps += 1
-		end
-	end
-
-	return distinctSteps >= 3
+	return part
 end
 
-local function resolveLadderPart(obj)
-	if not obj then return nil end
-	if isIgnoredLadderZone(obj) then return nil end
+local function isCandidateLadderPart(part, originPos, maxDist)
+	if not part or not part:IsA("BasePart") then return false end
+	if LockedFromOrbit[part] or isIgnoredWorldPart(part) then return false end
+	if (part.Position - originPos).Magnitude > maxDist then return false end
+	if isIgnoredLadderZone(part) then return false end
+	if part.Parent and part.Parent ~= Workspace and isIgnoredLadderZone(part.Parent) then return false end
 
-	if obj:IsA("BasePart") then
-		if isIgnoredWorldPart(obj) then return nil end
-		if hasLadderKeyword(obj) then return obj end
-		local parent = obj.Parent
-		if parent and parent ~= Workspace and not isIgnoredLadderZone(parent) then
-			if hasLadderKeyword(parent) or looksLikeLadderShape(parent) then
-				return obj
-			end
-		end
-		return nil
+	if hasLadderKeyword(part) then return true end
+	if part.Parent and part.Parent ~= Workspace and hasLadderKeyword(part.Parent) then
+		return true
 	end
 
-	if obj:IsA("Model") or obj:IsA("Folder") or obj:IsA("Tool") then
-		if Players:GetPlayerFromCharacter(obj) then return nil end
-		if not hasLadderKeyword(obj) and not looksLikeLadderShape(obj) then
-			return nil
-		end
-		local primary = obj:IsA("Model") and obj.PrimaryPart or nil
-		if primary and primary:IsA("BasePart") and not isIgnoredWorldPart(primary) then
-			return primary
-		end
-		for _, desc in ipairs(obj:GetDescendants()) do
-			if desc:IsA("BasePart") and not isIgnoredWorldPart(desc) then
-				return desc
+	-- Ho tro thang go nhieu thanh ngang ghep trong cung Model/Folder/Tool (khong quet toan Workspace)
+	local scope = getLadderScope(part)
+	if scope and scope ~= part and scope ~= Workspace and not Players:GetPlayerFromCharacter(scope) then
+		local siblingCount = 0
+		for _, ch in ipairs(scope:GetChildren()) do
+			if ch:IsA("BasePart") and not isIgnoredWorldPart(ch) and ch.Transparency < 0.85 then
+				siblingCount += 1
+				if siblingCount >= 4 then
+					return true
+				end
 			end
 		end
 	end
 
-	return nil
+	return false
 end
 
 local function isKnifeOrCampfire(part)
@@ -728,17 +678,16 @@ local function applyCameraState()
 	end)
 end
 
--- =================== QUET KHI BAM (BO CHU KY 2S) & DOT 1 + DOT 2 THANG NET ===================
+-- =================== QUET GON NHE KHI BAM (BO CHU KY 2S) & DOT 1 + DOT 2 THANG NET ===================
 local function scanSingleLadderNearby(rootPos)
 	if not rootPos then return nil end
 	local bestPart = nil
 	local bestDist = CONFIG.SpiderScanRadius + 0.001
 
-	local function consider(obj)
-		local p = resolveLadderPart(obj)
-		if p and not LockedFromOrbit[p] then
+	local function checkPart(p)
+		if isCandidateLadderPart(p, rootPos, CONFIG.SpiderScanRadius) then
 			local d = (p.Position - rootPos).Magnitude
-			if d <= CONFIG.SpiderScanRadius and d < bestDist then
+			if d < bestDist then
 				bestDist = d
 				bestPart = p
 			end
@@ -746,43 +695,48 @@ local function scanSingleLadderNearby(rootPos)
 	end
 
 	for _, entry in ipairs(Bombs) do
-		if entry.part and (hasLadderKeyword(entry.part) or (entry.part.Parent and looksLikeLadderShape(entry.part.Parent))) then
-			consider(entry.part)
-		end
+		checkPart(entry.part)
 	end
 
-	for _, obj in ipairs(Workspace:GetDescendants()) do
-		if obj:IsA("BasePart") or obj:IsA("Model") or obj:IsA("Folder") or obj:IsA("Tool") then
-			consider(obj)
+	-- Quet cap 1 & 2 truoc de nhanh, khong GetDescendants ca map neu da thay
+	for _, obj in ipairs(Workspace:GetChildren()) do
+		if obj:IsA("BasePart") then
+			checkPart(obj)
+		elseif obj:IsA("Model") or obj:IsA("Folder") or obj:IsA("Tool") then
+			if not Players:GetPlayerFromCharacter(obj) and not isIgnoredLadderZone(obj) then
+				for _, ch in ipairs(obj:GetChildren()) do
+					if ch:IsA("BasePart") then
+						checkPart(ch)
+					elseif ch:IsA("Model") or ch:IsA("Folder") then
+						for _, gch in ipairs(ch:GetChildren()) do
+							if gch:IsA("BasePart") then
+								checkPart(gch)
+							end
+						end
+					end
+				end
+			end
 		end
 	end
 
 	return bestPart
 end
 
-local function getLadderScope(part)
-	if not part then return nil end
-	if part.Parent and (part.Parent:IsA("Model") or part.Parent:IsA("Folder") or part.Parent:IsA("Tool")) then
-		return part.Parent
-	end
-	return part
-end
-
 local function prepareLadderForMorph(part)
 	if not part then return {} end
 	local savedAnchors = {}
 	local scope = getLadderScope(part)
-	if scope and scope ~= part then
-		for _, desc in ipairs(scope:GetDescendants()) do
-			if desc:IsA("Weld") or desc:IsA("WeldConstraint") or desc:IsA("ManualWeld")
-				or desc:IsA("Motor6D") or desc:IsA("BodyMover") or desc:IsA("Constraint") then
-				pcall(function() desc:Destroy() end)
-			elseif desc:IsA("BasePart") then
-				savedAnchors[desc] = desc.Anchored
+	if scope and scope ~= part and scope ~= Workspace then
+		for _, ch in ipairs(scope:GetChildren()) do
+			if ch:IsA("Weld") or ch:IsA("WeldConstraint") or ch:IsA("ManualWeld")
+				or ch:IsA("Motor6D") or ch:IsA("BodyMover") or ch:IsA("Constraint") then
+				pcall(function() ch:Destroy() end)
+			elseif ch:IsA("BasePart") then
+				savedAnchors[ch] = ch.Anchored
 				pcall(function()
-					desc.CanCollide = false
-					desc.AssemblyLinearVelocity = Vector3.zero
-					desc.AssemblyAngularVelocity = Vector3.zero
+					ch.CanCollide = false
+					ch.AssemblyLinearVelocity = Vector3.zero
+					ch.AssemblyAngularVelocity = Vector3.zero
 				end)
 			end
 		end
@@ -807,21 +761,6 @@ local function getLadderLength(part, scope)
 		end)
 		if ok and size then
 			lenY = math.max(size.X, size.Y, size.Z)
-		end
-	end
-	if scope and not scope:IsA("Model") then
-		local minB, maxB = Vector3.new(math.huge, math.huge, math.huge), Vector3.new(-math.huge, -math.huge, -math.huge)
-		local hasAny = false
-		for _, d in ipairs(scope:GetDescendants()) do
-			if d:IsA("BasePart") then
-				hasAny = true
-				minB = Vector3.new(math.min(minB.X, d.Position.X), math.min(minB.Y, d.Position.Y), math.min(minB.Z, d.Position.Z))
-				maxB = Vector3.new(math.max(maxB.X, d.Position.X), math.max(maxB.Y, d.Position.Y), math.max(maxB.Z, d.Position.Z))
-			end
-		end
-		if hasAny then
-			local sp = maxB - minB
-			lenY = math.max(lenY, sp.X, sp.Y, sp.Z)
 		end
 	end
 	if part and part:IsA("BasePart") then
@@ -893,14 +832,14 @@ local function applyLadderCFrameDirect(part, scope, cf)
 			else
 				scope:PivotTo(cf)
 			end
-		elseif scope and scope ~= part then
+		elseif scope and scope ~= part and scope ~= Workspace then
 			local deltaCf = cf * part.CFrame:Inverse()
-			for _, d in ipairs(scope:GetDescendants()) do
-				if d:IsA("BasePart") then
-					d.CFrame = deltaCf * d.CFrame
-					if not d.Anchored then
-						d.AssemblyLinearVelocity = Vector3.zero
-						d.AssemblyAngularVelocity = Vector3.zero
+			for _, ch in ipairs(scope:GetChildren()) do
+				if ch:IsA("BasePart") and ch ~= part then
+					ch.CFrame = deltaCf * ch.CFrame
+					if not ch.Anchored then
+						ch.AssemblyLinearVelocity = Vector3.zero
+						ch.AssemblyAngularVelocity = Vector3.zero
 					end
 				end
 			end
@@ -941,10 +880,10 @@ local function releaseAllLegSegments()
 		if seg.part then
 			LockedFromOrbit[seg.part] = nil
 		end
-		if seg.scope then
-			for _, desc in ipairs(seg.scope:GetDescendants()) do
-				if desc:IsA("BasePart") then
-					LockedFromOrbit[desc] = nil
+		if seg.scope and seg.scope ~= Workspace then
+			for _, ch in ipairs(seg.scope:GetChildren()) do
+				if ch:IsA("BasePart") then
+					LockedFromOrbit[ch] = nil
 				end
 			end
 		end
@@ -973,9 +912,9 @@ local function toggleFirstLegMorph()
 		if #LegSegments > 0 then
 			State.FirstLegSegActive = false
 			releaseAllLegSegments()
-			notify("noxass hub", "Hết thang gần đó, đã nhả đốt hiện tại.", 2.5)
+			notify("noxass hub", "Không có thang thứ 2 trong 45 stud, đã nhả đốt hiện tại.", 2.5)
 		else
-			notify("noxass hub", "Không có thang nào gần đây!", 2.5)
+			notify("noxass hub", "Không có thang nào trong 45 stud!", 2.5)
 		end
 		return
 	end
@@ -983,11 +922,11 @@ local function toggleFirstLegMorph()
 	local scope = getLadderScope(p)
 	LockedFromOrbit[p] = true
 	removeBombEntry(p)
-	if scope then
-		for _, desc in ipairs(scope:GetDescendants()) do
-			if desc:IsA("BasePart") then
-				LockedFromOrbit[desc] = true
-				removeBombEntry(desc)
+	if scope and scope ~= Workspace then
+		for _, ch in ipairs(scope:GetChildren()) do
+			if ch:IsA("BasePart") then
+				LockedFromOrbit[ch] = true
+				removeBombEntry(ch)
 			end
 		end
 	end
@@ -1007,7 +946,7 @@ local function toggleFirstLegMorph()
 	local targetCfs = computeLegCFrames(root.Position, yaw)
 	CurrentLegCfs[#LegSegments] = targetCfs[#LegSegments]
 	updateLegSegmentsSmooth(root.Position, yaw)
-	notify("noxass hub", "Đã nối đốt thứ " .. tostring(#LegSegments) .. "/" .. tostring(CONFIG.SpiderLegSegments) .. "!", 2.5)
+	notify("noxass hub", "Đã ghép đốt thứ " .. tostring(#LegSegments) .. "/" .. tostring(CONFIG.SpiderLegSegments) .. "!", 2.5)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -1233,7 +1172,7 @@ SpiderOptionBtn.MouseButton1Click:Connect(function()
 	State.TransformPickerOpen = false
 	MorphPickerFrame.Visible = false
 	MorphActionBtn.Visible = true
-	notify("noxass hub", "Đã chọn Chân nhện! Bấm Biến hóa để nối đốt 1 & 2.", 2.5)
+	notify("noxass hub", "Đã chọn Chân nhện! Bấm Biến hóa để ghép đốt 1 & 2.", 2.5)
 end)
 
 MorphActionBtn.MouseButton1Click:Connect(function()
@@ -2071,4 +2010,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng! Nhận thang theo hình dáng + đốt 1 & 2, bỏ 2s!", 3.5)
+notify("noxass hub", "Sẵn sàng! Quét gọn không lag + ghép đốt 2!", 3.5)
