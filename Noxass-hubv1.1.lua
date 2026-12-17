@@ -69,8 +69,8 @@ local CONFIG = {
 	SpiderScanRadius = 200.0,
 	FrontDistance = 7.5,
 	BaseHeight = 5.5,
-	DiagonalTiltAngle = math.rad(22), -- cheo cheo ti (~22 do)
-	LegSmoothLerp = 0.25,
+	DiagonalTiltAngle = math.rad(22),
+	LegSmoothLerp = 0.28,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
 	DefaultCameraMode = LocalPlayer.CameraMode,
@@ -696,30 +696,45 @@ local function prepareLadderForMorph(part)
 	end
 end
 
--- Quay thang thang dung doi dien truoc mat nhan vat + nghieng cheo cheo ti
-local function computeUprightDiagonalCFrame(rootPos, yaw)
+-- Ep truc dai nhat cua thang thang dung + cheo cheo ti truoc mat nhan vat
+local function computeUprightLadderCFrame(rootPos, yaw, part)
 	local forwardXZ = Vector3.new(-math.sin(yaw), 0, -math.cos(yaw)).Unit
 	local rightXZ = Vector3.new(math.cos(yaw), 0, -math.sin(yaw)).Unit
 	local anchorPos = rootPos + (forwardXZ * CONFIG.FrontDistance) + Vector3.new(0, CONFIG.BaseHeight, 0)
-	local faceCf = CFrame.lookAt(anchorPos, anchorPos + forwardXZ)
-	return faceCf * CFrame.Angles(0, 0, math.pi * 0.5) * CFrame.Angles(CONFIG.DiagonalTiltAngle, 0, rightXZ:Dot(forwardXZ))
-end
 
-local function updateFirstLegSmooth(rootPos, yaw)
-	if not FirstLegLadderPart or not FirstLegLadderPart.Parent then return end
-	local desiredCf = computeUprightDiagonalCFrame(rootPos, yaw)
-	if not CurrentLegCf then
-		CurrentLegCf = desiredCf
-	else
-		CurrentLegCf = CurrentLegCf:Lerp(desiredCf, CONFIG.LegSmoothLerp)
+	-- Huong len thang dung + nghieng cheo cheo ti
+	local upDir = (Vector3.new(0, 1, 0) + (rightXZ * math.sin(CONFIG.DiagonalTiltAngle))).Unit
+	local baseRot = CFrame.fromMatrix(anchorPos, rightXZ, upDir, -forwardXZ)
+
+	local alignFix = CFrame.identity
+	if part and part:IsA("BasePart") then
+		local sz = part.Size
+		if sz.X >= sz.Y and sz.X >= sz.Z then
+			-- Truc dai la X -> quay 90 do quanh Z de X huong len Y
+			alignFix = CFrame.Angles(0, 0, math.pi * 0.5)
+		elseif sz.Z >= sz.X and sz.Z >= sz.Y then
+			-- Truc dai la Z -> quay -90 do quanh X de Z huong len Y
+			alignFix = CFrame.Angles(-math.pi * 0.5, 0, 0)
+		end
 	end
 
+	return baseRot * alignFix
+end
+
+local function applyLadderCFrameDirect(part, scope, cf)
 	pcall(function()
-		local scope = getLadderScope(FirstLegLadderPart)
 		if scope and scope:IsA("Model") then
-			scope:PivotTo(CurrentLegCf)
-		else
-			FirstLegLadderPart.CFrame = CurrentLegCf
+			if scope.PrimaryPart then
+				local offset = scope.PrimaryPart.CFrame:ToObjectSpace(part.CFrame)
+				scope:PivotTo(cf * offset:Inverse())
+			else
+				scope:PivotTo(cf)
+			end
+		end
+		part.CFrame = cf
+		if not part.Anchored then
+			part.AssemblyLinearVelocity = Vector3.zero
+			part.AssemblyAngularVelocity = Vector3.zero
 		end
 		if scope then
 			for _, desc in ipairs(scope:GetDescendants()) do
@@ -729,11 +744,18 @@ local function updateFirstLegSmooth(rootPos, yaw)
 				end
 			end
 		end
-		if not FirstLegLadderPart.Anchored then
-			FirstLegLadderPart.AssemblyLinearVelocity = Vector3.zero
-			FirstLegLadderPart.AssemblyAngularVelocity = Vector3.zero
-		end
 	end)
+end
+
+local function updateFirstLegSmooth(rootPos, yaw)
+	if not FirstLegLadderPart or not FirstLegLadderPart.Parent then return end
+	local desiredCf = computeUprightLadderCFrame(rootPos, yaw, FirstLegLadderPart)
+	if not CurrentLegCf then
+		CurrentLegCf = desiredCf
+	else
+		CurrentLegCf = CurrentLegCf:Lerp(desiredCf, CONFIG.LegSmoothLerp)
+	end
+	applyLadderCFrameDirect(FirstLegLadderPart, FirstLegLadderScope, CurrentLegCf)
 end
 
 local function releaseFirstLegSegment()
@@ -797,9 +819,9 @@ local function toggleFirstLegMorph()
 
 	local lv = root.CFrame.LookVector
 	local yaw = math.atan2(-lv.X, -lv.Z)
-	CurrentLegCf = computeUprightDiagonalCFrame(root.Position, yaw)
+	CurrentLegCf = computeUprightLadderCFrame(root.Position, yaw, FirstLegLadderPart)
 	updateFirstLegSmooth(root.Position, yaw)
-	notify("noxass hub", "Đã quay thang thẳng đứng & chéo chéo nhẹ!", 2.5)
+	notify("noxass hub", "Đã quay thang thẳng đứng & chéo nhẹ!", 2.5)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -1874,4 +1896,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Thang thẳng đứng & chéo chéo nhẹ!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Tự dò trục thang dựng đứng + chéo nhẹ!", 3.5)
