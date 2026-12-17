@@ -64,12 +64,12 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Quet 200 stud moi 1.5s + quay thang thang dung & cheo cheo ti
+	-- Quet 200 stud moi 1.5s + quay thanh ngang doi dien + day cuoi cham nhan vat
 	SpiderScanInterval = 1.5,
 	SpiderScanRadius = 200.0,
-	FrontDistance = 7.5,
-	BaseHeight = 5.5,
-	DiagonalTiltAngle = math.rad(22),
+	FrontDistance = 1.8,
+	BaseHeight = -1.2,
+	DiagonalTiltAngle = math.rad(16),
 	LegSmoothLerp = 0.28,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
@@ -642,7 +642,7 @@ local function applyCameraState()
 	end)
 end
 
--- =================== QUET 200 STUD MOI 1.5S & QUAY THANG THANG DUNG + CHEO CHEO ===================
+-- =================== QUET 200 STUD MOI 1.5S & QUAY THANH NGANG DOI DIEN + DAY CUOI CHAM NHAN VAT ===================
 local function scanLaddersIn200Studs(rootPos)
 	local found = {}
 	local seen = {}
@@ -696,24 +696,32 @@ local function prepareLadderForMorph(part)
 	end
 end
 
--- Ep truc dai nhat cua thang thang dung + cheo cheo ti truoc mat nhan vat
+-- Quay cac thanh ngang doi dien voi nhan vat va dat day cuoi cham sat nhan vat
 local function computeUprightLadderCFrame(rootPos, yaw, part)
 	local forwardXZ = Vector3.new(-math.sin(yaw), 0, -math.cos(yaw)).Unit
 	local rightXZ = Vector3.new(math.cos(yaw), 0, -math.sin(yaw)).Unit
-	local anchorPos = rootPos + (forwardXZ * CONFIG.FrontDistance) + Vector3.new(0, CONFIG.BaseHeight, 0)
 
-	-- Huong len thang dung + nghieng cheo cheo ti
 	local upDir = (Vector3.new(0, 1, 0) + (rightXZ * math.sin(CONFIG.DiagonalTiltAngle))).Unit
-	local baseRot = CFrame.fromMatrix(anchorPos, rightXZ, upDir, -forwardXZ)
+	local rightAxis = upDir:Cross(forwardXZ).Unit
+	local faceNormal = rightAxis:Cross(upDir).Unit
+
+	local lenY = 10
+	if part and part:IsA("BasePart") then
+		lenY = math.max(part.Size.X, part.Size.Y, part.Size.Z)
+	end
+
+	-- Day cuoi cham sat truoc mat nhan vat, than thang vươn len tren
+	local bottomTouchPos = rootPos + (forwardXZ * CONFIG.FrontDistance) + Vector3.new(0, CONFIG.BaseHeight, 0)
+	local centerPos = bottomTouchPos + (upDir * (lenY * 0.5))
+
+	local baseRot = CFrame.fromMatrix(centerPos, rightAxis, upDir, -faceNormal)
 
 	local alignFix = CFrame.identity
 	if part and part:IsA("BasePart") then
 		local sz = part.Size
 		if sz.X >= sz.Y and sz.X >= sz.Z then
-			-- Truc dai la X -> quay 90 do quanh Z de X huong len Y
 			alignFix = CFrame.Angles(0, 0, math.pi * 0.5)
 		elseif sz.Z >= sz.X and sz.Z >= sz.Y then
-			-- Truc dai la Z -> quay -90 do quanh X de Z huong len Y
 			alignFix = CFrame.Angles(-math.pi * 0.5, 0, 0)
 		end
 	end
@@ -821,7 +829,7 @@ local function toggleFirstLegMorph()
 	local yaw = math.atan2(-lv.X, -lv.Z)
 	CurrentLegCf = computeUprightLadderCFrame(root.Position, yaw, FirstLegLadderPart)
 	updateFirstLegSmooth(root.Position, yaw)
-	notify("noxass hub", "Đã quay thang thẳng đứng & chéo nhẹ!", 2.5)
+	notify("noxass hub", "Thanh ngang đối diện nhân vật & đáy chạm nhân vật!", 2.5)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -1601,7 +1609,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 		end
 	end
 
-	-- Cap nhat thang thang dung & cheo cheo ti
+	-- Cap nhat thang: thanh ngang doi dien nhan vat + day cuoi cham nhan vat
 	if State.FirstLegSegActive and FirstLegLadderPart and FirstLegLadderPart.Parent then
 		local yaw = 0
 		if root then
@@ -1896,4 +1904,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Tự dò trục thang dựng đứng + chéo nhẹ!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Thanh ngang đối diện & đáy chạm nhân vật!", 3.5)
