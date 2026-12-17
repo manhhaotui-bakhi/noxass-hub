@@ -68,14 +68,17 @@ local CONFIG = {
 	BombCamDist = 15,
 	BombSwipeSensitivityX = 0.0065,
 	BombSwipeSensitivityY = 0.0055,
-	-- Bien hinh Chan nhen 12 thang (4 chan xoe rong xa 4 huong)
+	-- Bien hinh Chan nhen 12 thang (quet 500 stud moi 1s + ghep 4 chan vom cao nhu video)
 	SpiderRequiredLadders = 12,
+	SpiderScanInterval = 1.0,
+	SpiderScanRadius = 500.0,
 	SpiderLegCount = 4,
 	SpiderSegmentsPerLeg = 3,
-	SpiderLiftHeight = 10.0,
-	SpiderLegSpan = 32.0,
-	SpiderStepHeight = 5.5,
-	SpiderStepSpeed = 10.0,
+	SpiderLegSpan = 17.5,
+	SpiderArchPeakHeight = 18.5,
+	SpiderKneeHeight = 7.5,
+	SpiderStepHeight = 4.5,
+	SpiderStepSpeed = 11.0,
 	SpiderWalkSpeed = 24,
 	DefaultMaxZoom = LocalPlayer.CameraMaxZoomDistance,
 	DefaultMinZoom = LocalPlayer.CameraMinZoomDistance,
@@ -104,7 +107,7 @@ local State = {
 	OrbitalRunning = false,
 	PrimalRunning = false,
 	SelectedMorph = nil, -- nil | "spider"
-	SpiderTransformed = false, -- true khi da tach 12 thang thanh 4 chan nhen
+	SpiderTransformed = false, -- true khi da ghep 12 thang thanh 4 chan nhen
 	SpiderStanding = false, -- true khi bam nhay de nhac chan nhen & nhan vat len
 }
 
@@ -116,10 +119,11 @@ local EspFolder = Instance.new("Folder")
 EspFolder.Name = "NoxassBombEspFolder"
 EspFolder.Parent = CoreGui
 
-local OrbitLaddersInZone = {}
+local NearbyLadders500 = {}
 local MorphedLadders = {}
 local SpiderLegsData = {}
 local SpiderAnimTime = 0
+local SpiderScanAccum = 0
 
 -- Bien Phao quy dao
 local OrbitalTargetHoverPos = nil
@@ -216,7 +220,7 @@ local function isLadderObject(obj)
 	if not obj then return false end
 	if obj:IsA("TrussPart") then return true end
 	local s = getCombinedName(obj)
-	return string.find(s, "ladder") or string.find(s, "truss") or string.find(s, "thang")
+	return string.find(s, "ladder") or string.find(s, "truss") or string.find(s, "thang") or string.find(s, "cau thang") or string.find(s, "cauthang")
 		or obj:GetAttribute("IsLadder") or obj:GetAttribute("Ladder")
 end
 
@@ -655,23 +659,15 @@ local function applyCameraState()
 	end)
 end
 
--- =================== DEM THANG TRONG VUNG QUY DAO & TACH ROI 4 CHAN NHEN ===================
-local function isPartInOrbitZone(part, rootPos)
-	if not part or not part.Parent or not rootPos then return false end
-	local pos = part.Position
-	local horizDist = Vector2.new(pos.X - rootPos.X, pos.Z - rootPos.Z).Magnitude
-	local vertDiff = math.abs(pos.Y - (rootPos.Y + CONFIG.OrbitHeightOffset))
-	return horizDist <= (CONFIG.OrbitRadius + 6.5) and vertDiff <= (CONFIG.OrbitHeightOffset + 10.0)
-end
-
-local function scanLaddersInOrbitZone(rootPos)
+-- =================== QUET 500 STUD MOI 1S & GHEP CHAN NHEN NHU VIDEO ===================
+local function scanLaddersIn500Studs(rootPos)
 	local found = {}
 	local seen = {}
 	if not rootPos then return found end
 
 	local function tryAdd(obj)
 		local p = resolveLadderPart(obj)
-		if p and not seen[p] and isPartInOrbitZone(p, rootPos) then
+		if p and not seen[p] and (p.Position - rootPos).Magnitude <= CONFIG.SpiderScanRadius then
 			seen[p] = true
 			table.insert(found, p)
 		end
@@ -785,47 +781,36 @@ local function updateSpiderLegsAnimation(dt, root, rootPos, moveDir, yaw)
 	end
 
 	local isMoving = moveDir and moveDir.Magnitude > 0.05
-	SpiderAnimTime += dt * (isMoving and CONFIG.SpiderStepSpeed or 2.2)
+	SpiderAnimTime += dt * (isMoving and CONFIG.SpiderStepSpeed or 2.0)
 
-	local topHub = rootPos + Vector3.new(0, State.SpiderStanding and 4.0 or 0.5, 0)
+	local liftBoost = State.SpiderStanding and 4.0 or 0.0
 
 	for _, leg in ipairs(SpiderLegsData) do
-		local worldAngle = leg.baseAngle + (yaw * 0.35)
+		-- 4 chan quanh nguoi theo huong yaw (truoc-trai, truoc-phai, sau-trai, sau-phai)
+		local worldAngle = leg.baseAngle + yaw
 		local dirXZ = Vector3.new(math.cos(worldAngle), 0, math.sin(worldAngle))
+		local sideXZ = Vector3.new(-math.sin(worldAngle), 0, math.cos(worldAngle))
 
-		local strideOffset = (State.SpiderStanding and isMoving) and (dirXZ * (math.sin(SpiderAnimTime + leg.phaseOffset) * 5.0)) or Vector3.zero
-		local probeOrigin = rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, 22, 0)
-		local ray = Workspace:Raycast(probeOrigin, Vector3.new(0, -65, 0), params)
-		local groundPos = ray and ray.Position or (rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideOffset + Vector3.new(0, -2.5, 0))
+		local stepWave = math.sin(SpiderAnimTime + leg.phaseOffset)
+		local strideXZ = (isMoving) and (dirXZ * (stepWave * 3.8)) or Vector3.zero
+		local footLift = (isMoving) and (math.max(0, math.cos(SpiderAnimTime + leg.phaseOffset)) * CONFIG.SpiderStepHeight) or 0
 
-		if State.SpiderStanding and isMoving then
-			if (groundPos - leg.nextFootPos).Magnitude > 2.5 and not leg.stepping then
-				leg.stepping = true
-				leg.stepProgress = 0
-				leg.prevFootPos = leg.footPos
-				leg.nextFootPos = groundPos
-			end
-			if leg.stepping then
-				leg.stepProgress = math.min(1, leg.stepProgress + dt * CONFIG.SpiderStepSpeed)
-				local t = leg.stepProgress
-				local lift = math.sin(t * math.pi) * CONFIG.SpiderStepHeight
-				leg.footPos = leg.prevFootPos:Lerp(leg.nextFootPos, t) + Vector3.new(0, lift, 0)
-				if t >= 1 then
-					leg.stepping = false
-				end
-			else
-				leg.footPos = leg.footPos:Lerp(groundPos, math.min(1, dt * 12))
-			end
+		local probeOrigin = rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideXZ + Vector3.new(0, 24, 0)
+		local ray = Workspace:Raycast(probeOrigin, Vector3.new(0, -70, 0), params)
+		local groundPos = ray and ray.Position or (rootPos + (dirXZ * CONFIG.SpiderLegSpan) + strideXZ + Vector3.new(0, -3.0, 0))
+		local targetFoot = groundPos + Vector3.new(0, footLift, 0)
+
+		if (targetFoot - leg.footPos).Magnitude > 0.05 then
+			leg.footPos = leg.footPos:Lerp(targetFoot, math.min(1, dt * 16))
 		else
-			leg.stepping = false
-			leg.stepProgress = 1
-			leg.footPos = groundPos
+			leg.footPos = targetFoot
 		end
 
-		-- Tach han 4 chan ra 4 huong (32 stud), xoe rong ro ret
-		local p0 = topHub + (dirXZ * 2.5)
-		local p1 = rootPos + (dirXZ * (CONFIG.SpiderLegSpan * 0.45)) + Vector3.new(0, State.SpiderStanding and 18.0 or 12.0, 0)
-		local p2 = rootPos + (dirXZ * (CONFIG.SpiderLegSpan * 0.85)) + Vector3.new(0, State.SpiderStanding and 10.5 or 6.0, 0)
+		-- Dang vòm chan nhện ghep 3 thang lien tiep giong video:
+		-- p0: goc hong quanh nguoi | p1: dinh vom cao vươn ra ngoai | p2: khop ha xuong | p3: chan cham dat
+		local p0 = rootPos + (dirXZ * 2.2) + (sideXZ * 1.4) + Vector3.new(0, 2.5 + liftBoost, 0)
+		local p1 = rootPos + (dirXZ * (CONFIG.SpiderLegSpan * 0.48)) + (sideXZ * 1.2) + Vector3.new(0, CONFIG.SpiderArchPeakHeight + liftBoost, 0)
+		local p2 = rootPos + (dirXZ * (CONFIG.SpiderLegSpan * 0.82)) + Vector3.new(0, CONFIG.SpiderKneeHeight + (liftBoost * 0.4), 0)
 		local p3 = leg.footPos
 
 		local joints = { p0, p1, p2, p3 }
@@ -859,7 +844,6 @@ local function activateSpiderMorphWith12Ladders(laddersList)
 		end)
 	end
 
-	-- Tach 4 chan xoe 4 goc (45, 135, 225, 315 do), moi chan 3 thang
 	local idx = 0
 	for legIdx = 1, CONFIG.SpiderLegCount do
 		local angle = (((legIdx - 1) / CONFIG.SpiderLegCount) * math.pi * 2) + (math.pi * 0.25)
@@ -869,7 +853,7 @@ local function activateSpiderMorphWith12Ladders(laddersList)
 			table.insert(segs, MorphedLadders[idx])
 		end
 		local dirXZ = Vector3.new(math.cos(angle), 0, math.sin(angle))
-		local initFoot = root.Position + (dirXZ * CONFIG.SpiderLegSpan) + Vector3.new(0, -2.5, 0)
+		local initFoot = root.Position + (dirXZ * CONFIG.SpiderLegSpan) + Vector3.new(0, -3.0, 0)
 		table.insert(SpiderLegsData, {
 			index = legIdx,
 			baseAngle = angle,
@@ -888,7 +872,7 @@ local function activateSpiderMorphWith12Ladders(laddersList)
 	SpiderAnimTime = 0
 	setSpiderCharacterState(true, false)
 	updateSpiderLegsAnimation(0.016, root, root.Position, Vector3.zero, 0)
-	notify("noxass hub", "Đã tách 12 thang thành 4 chân (mỗi chân 3 thang)! Bấm Nhảy để nhấc lên.", 3)
+	notify("noxass hub", "Đã ghép 12 thang thành 4 chân nhện! Bấm Nhảy để nhấc lên.", 3)
 end
 
 local function toggleMorphAction()
@@ -907,13 +891,13 @@ local function toggleMorphAction()
 	end
 
 	local _, root = getCharacterParts()
-	local inZone = scanLaddersInOrbitZone(root and root.Position)
-	if #inZone < CONFIG.SpiderRequiredLadders then
-		notify("noxass hub", "Chưa đủ thang trong vùng quỹ đạo (" .. tostring(#inZone) .. "/" .. tostring(CONFIG.SpiderRequiredLadders) .. ")!", 3)
+	local in500 = scanLaddersIn500Studs(root and root.Position)
+	if #in500 < CONFIG.SpiderRequiredLadders then
+		notify("noxass hub", "Chưa đủ thang trong 500 stud (" .. tostring(#in500) .. "/" .. tostring(CONFIG.SpiderRequiredLadders) .. ")!", 3)
 		return
 	end
 
-	activateSpiderMorphWith12Ladders(inZone)
+	activateSpiderMorphWith12Ladders(in500)
 end
 
 -- =================== GIAO DIEN CHINH, MENU BIEN HOA & NUT BIEN HOA ===================
@@ -1173,8 +1157,9 @@ SpiderOptionBtn.MouseButton1Click:Connect(function()
 	MorphPickerFrame.Visible = false
 	MorphHolder.Visible = true
 	local _, root = getCharacterParts()
-	updateLadderCounterBadge(#scanLaddersInOrbitZone(root and root.Position))
-	notify("noxass hub", "Đã chọn Chân nhện! Đặt đủ 12 thang vào vùng quỹ đạo rồi bấm Biến hóa.", 3)
+	NearbyLadders500 = scanLaddersIn500Studs(root and root.Position)
+	updateLadderCounterBadge(#NearbyLadders500)
+	notify("noxass hub", "Đã chọn Chân nhện! Quét 500 stud mỗi 1s.", 3)
 end)
 
 MorphActionBtn.MouseButton1Click:Connect(function()
@@ -1701,7 +1686,7 @@ CloseBtn.MouseButton1Click:Connect(function()
 	MorphPickerFrame.Visible = false
 end)
 
--- =================== VONG LAP RENDERSTEPPED (CAM BOM + TACH CHAN NHEN) ===================
+-- =================== VONG LAP RENDERSTEPPED (CAM BOM + CHAN NHEN) ===================
 trackConnection(RunService.RenderStepped:Connect(function(dt)
 	if State.SpiderTransformed and #SpiderLegsData > 0 then
 		local char, root, head, hum = getCharacterParts()
@@ -1754,12 +1739,17 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 	local headPos = (head and head.Position) or (rootPos + Vector3.new(0, 2.2, 0))
 	local farAimPoint, currentAimDir = getCrosshairAimData()
 
+	-- Quet moi 1 giay xem trong 500 stud quanh nhan vat co thang khong
 	if State.SelectedMorph == "spider" then
 		if State.SpiderTransformed then
 			updateLadderCounterBadge(CONFIG.SpiderRequiredLadders)
 		else
-			OrbitLaddersInZone = scanLaddersInOrbitZone(rootPos)
-			updateLadderCounterBadge(#OrbitLaddersInZone)
+			SpiderScanAccum += dt
+			if SpiderScanAccum >= CONFIG.SpiderScanInterval then
+				SpiderScanAccum = 0
+				NearbyLadders500 = scanLaddersIn500Studs(rootPos)
+				updateLadderCounterBadge(#NearbyLadders500)
+			end
 		end
 	end
 
@@ -2049,4 +2039,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	applyCameraState()
 end))
 
-notify("noxass hub", "Sẵn sàng v2! Tách 4 chân xa 32 stud + PivotTo!", 3.5)
+notify("noxass hub", "Sẵn sàng v2! Quét 500 stud/1s + ghép 4 chân nhện vòm cao!", 3.5)
