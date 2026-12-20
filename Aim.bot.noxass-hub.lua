@@ -16,17 +16,15 @@ end
 
 -- =================== CAU HINH MAC DINH ===================
 local CONFIG = {
-	AutoOpenMenu = true,   -- Tu mo menu khi vao game
-	AutoEnable = true,     -- Tu dong bat Aimbot khi chay script
-	AimbotEnabled = true,  -- Trang thai Aimbot
-	EspEnabled = true,     -- Trang thai ESP Player
-	FOV = 140,             -- Ban kinh vong tam (1 - 250)
+	AutoOpenMenu = true,
+	AutoEnable = true,
+	AimbotEnabled = true,
+	EspEnabled = true,
+	FOV = 140,             -- 1 - 250
 	MinFOV = 1,
 	MaxFOV = 250,
-	HardPinHead = true,    -- true: ghim cung vao dau (khong Lerp lech)
-	Smoothness = 1.0,      -- Dung khi HardPinHead = false (0.05 -> 1.0)
-	TeamCheck = true,      -- Chi aim ke dich co the tac dong
-	WallCheck = false,     -- true: khong lock qua tuong
+	TeamCheck = true,
+	WallCheck = false,
 	ShowFOV = true,
 	MaxDistance = 800,
 	EspColor = Color3.fromRGB(255, 85, 165),
@@ -36,6 +34,9 @@ CONFIG.AimbotEnabled = CONFIG.AutoEnable
 
 local AimingHold = false
 local MenuOpen = CONFIG.AutoOpenMenu
+local LockSuspended = false -- true = dang bo aim (bam nut ben canh chat de aim tiep)
+local LockedPlayer = nil    -- Muc tieu dang duoc ghim thang vao dau
+
 local EspFolder = Instance.new("Folder")
 EspFolder.Name = "NoxassEspFolder"
 EspFolder.Parent = CoreGui
@@ -62,6 +63,23 @@ local function addStroke(inst, color, thickness, trans)
 	s.Parent = inst
 	return s
 end
+
+-- =================== NUT BO AIM CO DINH, MO MO BEN CANH NUT CHAT ===================
+local UnaimBtn = Instance.new("TextButton")
+UnaimBtn.Name = "TopBarUnaimBtn"
+UnaimBtn.Size = UDim2.fromOffset(44, 34)
+UnaimBtn.Position = UDim2.fromOffset(224, 6) -- Sat ben canh cum nut chat tren TopBar
+UnaimBtn.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+UnaimBtn.BackgroundTransparency = 0.55 -- Mo mo, co dinh
+UnaimBtn.Text = "Bỏ"
+UnaimBtn.TextColor3 = Color3.fromRGB(245, 248, 252)
+UnaimBtn.TextTransparency = 0.15
+UnaimBtn.TextSize = 11
+UnaimBtn.Font = Enum.Font.GothamBold
+UnaimBtn.Active = true
+UnaimBtn.Parent = ScreenGui
+addCorner(UnaimBtn, 10)
+addStroke(UnaimBtn, Color3.fromRGB(210, 220, 235), 1.2, 0.55)
 
 -- =================== VONG FOV CAN GIUA TAM '+' ===================
 local FovCircle = Instance.new("Frame")
@@ -112,7 +130,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -40, 1, 0)
 Title.Position = UDim2.fromOffset(12, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "noxass hub - Aimbot v3"
+Title.Text = "noxass hub - Aimbot v4"
 Title.TextColor3 = Color3.fromRGB(242, 245, 248)
 Title.TextSize = 13
 Title.Font = Enum.Font.GothamBold
@@ -207,7 +225,7 @@ local SliderHint = Instance.new("TextLabel")
 SliderHint.Size = UDim2.new(1, -20, 0, 22)
 SliderHint.Position = UDim2.fromOffset(10, 194)
 SliderHint.BackgroundTransparency = 1
-SliderHint.Text = "Ghim đầu (1 - 250) • TeamCheck ON"
+SliderHint.Text = "Ghim đầu cố định (1 - 250)"
 SliderHint.TextColor3 = Color3.fromRGB(150, 160, 175)
 SliderHint.TextSize = 11
 SliderHint.Font = Enum.Font.Gotham
@@ -215,10 +233,22 @@ SliderHint.TextXAlignment = Enum.TextXAlignment.Left
 SliderHint.Parent = MainFrame
 
 -- =================== CAP NHAT TRANG THAI UI ===================
+local function refreshUnaimBtn()
+	if LockSuspended then
+		UnaimBtn.Text = "Aim"
+		UnaimBtn.BackgroundColor3 = Color3.fromRGB(130, 58, 68)
+		UnaimBtn.BackgroundTransparency = 0.45
+	else
+		UnaimBtn.Text = "Bỏ"
+		UnaimBtn.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+		UnaimBtn.BackgroundTransparency = 0.55
+	end
+end
+
 local function refreshToggles()
 	if CONFIG.AimbotEnabled then
-		AimbotBtn.Text = "Aimbot: ON (Ghim đầu)"
-		AimbotBtn.BackgroundColor3 = Color3.fromRGB(68, 128, 86)
+		AimbotBtn.Text = LockSuspended and "Aimbot: TẠM BỎ" or "Aimbot: ON (Ghim đầu)"
+		AimbotBtn.BackgroundColor3 = LockSuspended and Color3.fromRGB(120, 88, 48) or Color3.fromRGB(68, 128, 86)
 		aimStroke.Color = Color3.fromRGB(185, 240, 200)
 	else
 		AimbotBtn.Text = "Aimbot: OFF"
@@ -235,6 +265,7 @@ local function refreshToggles()
 		EspBtn.BackgroundColor3 = Color3.fromRGB(36, 40, 48)
 		espStroke.Color = Color3.fromRGB(110, 120, 135)
 	end
+	refreshUnaimBtn()
 end
 
 local function setFovValue(val)
@@ -298,6 +329,15 @@ local function isEnemyTargetable(plr)
 	return true
 end
 
+local function getHeadPart(plr)
+	if not isEnemyTargetable(plr) then return nil end
+	local char = plr.Character
+	local head = char:FindFirstChild("Head")
+	if head and head:IsA("BasePart") then return head end
+	local root = char:FindFirstChild("HumanoidRootPart")
+	return (root and root:IsA("BasePart")) and root or nil
+end
+
 -- =================== ESP PLAYER ===================
 local function clearEsp()
 	for _, ch in ipairs(EspFolder:GetChildren()) do
@@ -323,6 +363,15 @@ local function refreshEsp()
 	end
 end
 
+-- Nut Bo aim ben canh nut chat: bam 1 lan bo, bam lan nua aim tiep
+UnaimBtn.MouseButton1Click:Connect(function()
+	LockSuspended = not LockSuspended
+	if LockSuspended then
+		LockedPlayer = nil
+	end
+	refreshToggles()
+end)
+
 MenuBtn.MouseButton1Click:Connect(function()
 	MenuOpen = not MenuOpen
 	MainFrame.Visible = MenuOpen
@@ -335,6 +384,9 @@ end)
 
 AimbotBtn.MouseButton1Click:Connect(function()
 	CONFIG.AimbotEnabled = not CONFIG.AimbotEnabled
+	if not CONFIG.AimbotEnabled then
+		LockedPlayer = nil
+	end
 	refreshToggles()
 end)
 
@@ -356,7 +408,7 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
--- =================== LOGIC AIMBOT GHIM DAU ===================
+-- =================== LOGIC GHIM THANG DAU ===================
 local function isVisible(targetPart, originPos)
 	if not CONFIG.WallCheck then return true end
 	local params = RaycastParams.new()
@@ -366,7 +418,7 @@ local function isVisible(targetPart, originPos)
 	return Workspace:Raycast(originPos, dir, params) == nil
 end
 
-local function getClosestHeadTarget()
+local function pickNewLockedPlayer()
 	Camera = Workspace.CurrentCamera
 	if not Camera then return nil end
 
@@ -374,30 +426,24 @@ local function getClosestHeadTarget()
 	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
 	local originPos = Camera.CFrame.Position
 
-	local bestPart = nil
+	local bestPlr = nil
 	local bestDist = CONFIG.FOV
 
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if isEnemyTargetable(plr) then
-			local char = plr.Character
-			local head = char:FindFirstChild("Head")
-			local part = (head and head:IsA("BasePart") and head) or char:FindFirstChild("HumanoidRootPart")
-			if part and part:IsA("BasePart") then
-				if (part.Position - originPos).Magnitude <= CONFIG.MaxDistance then
-					local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
-					if onScreen and screenPos.Z > 0 then
-						local dist2D = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
-						if dist2D <= bestDist and isVisible(part, originPos) then
-							bestDist = dist2D
-							bestPart = part
-						end
-					end
+		local part = getHeadPart(plr)
+		if part and (part.Position - originPos).Magnitude <= CONFIG.MaxDistance then
+			local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+			if onScreen and screenPos.Z > 0 then
+				local dist2D = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+				if dist2D <= bestDist and isVisible(part, originPos) then
+					bestDist = dist2D
+					bestPlr = plr
 				end
 			end
 		end
 	end
 
-	return bestPart
+	return bestPlr
 end
 
 local espAccum = 0
@@ -417,18 +463,18 @@ RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 
-	local shouldAim = CONFIG.AimbotEnabled and (UserInputService.TouchEnabled or AimingHold)
+	local shouldAim = CONFIG.AimbotEnabled and (not LockSuspended) and (UserInputService.TouchEnabled or AimingHold)
 	if not shouldAim then return end
 
-	local target = getClosestHeadTarget()
-	if target then
-		local currentCF = Camera.CFrame
-		local desiredCF = CFrame.lookAt(currentCF.Position, target.Position)
-		if CONFIG.HardPinHead then
-			Camera.CFrame = desiredCF
-		else
-			Camera.CFrame = currentCF:Lerp(desiredCF, math.clamp(CONFIG.Smoothness, 0.01, 1))
-		end
+	-- Giu nguyen muc tieu da khoa cho den khi chet/roi tran hoac bam nut Bo
+	local lockedHead = getHeadPart(LockedPlayer)
+	if not lockedHead then
+		LockedPlayer = pickNewLockedPlayer()
+		lockedHead = getHeadPart(LockedPlayer)
+	end
+
+	if lockedHead then
+		Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, lockedHead.Position)
 	end
 end)
 
