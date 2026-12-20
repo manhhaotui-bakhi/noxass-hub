@@ -34,8 +34,8 @@ CONFIG.AimbotEnabled = CONFIG.AutoEnable
 
 local AimingHold = false
 local MenuOpen = CONFIG.AutoOpenMenu
-local LockSuspended = false -- true = dang bo aim (bam nut ben canh chat de aim tiep)
-local LockedPlayer = nil    -- Muc tieu dang duoc ghim thang vao dau
+local LockSuspended = false
+local LockedPlayer = nil
 
 local EspFolder = Instance.new("Folder")
 EspFolder.Name = "NoxassEspFolder"
@@ -68,9 +68,9 @@ end
 local UnaimBtn = Instance.new("TextButton")
 UnaimBtn.Name = "TopBarUnaimBtn"
 UnaimBtn.Size = UDim2.fromOffset(44, 34)
-UnaimBtn.Position = UDim2.fromOffset(224, 6) -- Sat ben canh cum nut chat tren TopBar
+UnaimBtn.Position = UDim2.fromOffset(224, 6)
 UnaimBtn.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
-UnaimBtn.BackgroundTransparency = 0.55 -- Mo mo, co dinh
+UnaimBtn.BackgroundTransparency = 0.55
 UnaimBtn.Text = "Bỏ"
 UnaimBtn.TextColor3 = Color3.fromRGB(245, 248, 252)
 UnaimBtn.TextTransparency = 0.15
@@ -363,7 +363,6 @@ local function refreshEsp()
 	end
 end
 
--- Nut Bo aim ben canh nut chat: bam 1 lan bo, bam lan nua aim tiep
 UnaimBtn.MouseButton1Click:Connect(function()
 	LockSuspended = not LockSuspended
 	if LockSuspended then
@@ -408,7 +407,48 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
--- =================== LOGIC GHIM THANG DAU ===================
+-- =================== AIM QUAY CA NHAN VAT + SUNG ===================
+local LOCK_BIND_NAME = "NoxassHardPinBind"
+local SavedAutoRotate = nil
+
+local function setCharacterAutoRotate(enabled)
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hum then return end
+	if not enabled then
+		if SavedAutoRotate == nil then
+			SavedAutoRotate = hum.AutoRotate
+		end
+		hum.AutoRotate = false
+	elseif SavedAutoRotate ~= nil then
+		hum.AutoRotate = SavedAutoRotate
+		SavedAutoRotate = nil
+	end
+end
+
+local function pinCharacterAndGunToTarget(targetPos)
+	local char = LocalPlayer.Character
+	if not char then return end
+
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if root and root:IsA("BasePart") then
+		local toTargetXZ = Vector3.new(targetPos.X - root.Position.X, 0, targetPos.Z - root.Position.Z)
+		if toTargetXZ.Magnitude > 0.05 then
+			root.CFrame = CFrame.lookAt(root.Position, root.Position + toTargetXZ.Unit)
+		end
+	end
+
+	local tool = char:FindFirstChildOfClass("Tool")
+	if tool then
+		local handle = tool:FindFirstChild("Handle")
+		if handle and handle:IsA("BasePart") and not handle.Anchored then
+			pcall(function()
+				handle.AssemblyAngularVelocity = Vector3.zero
+			end)
+		end
+	end
+end
+
 local function isVisible(targetPart, originPos)
 	if not CONFIG.WallCheck then return true end
 	local params = RaycastParams.new()
@@ -416,6 +456,21 @@ local function isVisible(targetPart, originPos)
 	params.FilterDescendantsInstances = { LocalPlayer.Character, targetPart.Parent }
 	local dir = targetPart.Position - originPos
 	return Workspace:Raycast(originPos, dir, params) == nil
+end
+
+local function getLockedHeadStrict(plr)
+	if not plr or not plr.Parent or plr == LocalPlayer then return nil end
+	local char = plr.Character
+	if not char then return nil end
+
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return nil end
+
+	local head = char:FindFirstChild("Head")
+	if head and head:IsA("BasePart") then return head end
+
+	local root = char:FindFirstChild("HumanoidRootPart")
+	return (root and root:IsA("BasePart")) and root or nil
 end
 
 local function pickNewLockedPlayer()
@@ -447,7 +502,9 @@ local function pickNewLockedPlayer()
 end
 
 local espAccum = 0
-RunService.RenderStepped:Connect(function(dt)
+pcall(function() RunService:UnbindFromRenderStep(LOCK_BIND_NAME) end)
+
+RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt)
 	Camera = Workspace.CurrentCamera
 	if not Camera then return end
 
@@ -464,17 +521,23 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 
 	local shouldAim = CONFIG.AimbotEnabled and (not LockSuspended) and (UserInputService.TouchEnabled or AimingHold)
-	if not shouldAim then return end
+	if not shouldAim then
+		setCharacterAutoRotate(true)
+		return
+	end
 
-	-- Giu nguyen muc tieu da khoa cho den khi chet/roi tran hoac bam nut Bo
-	local lockedHead = getHeadPart(LockedPlayer)
+	local lockedHead = getLockedHeadStrict(LockedPlayer)
 	if not lockedHead then
 		LockedPlayer = pickNewLockedPlayer()
-		lockedHead = getHeadPart(LockedPlayer)
+		lockedHead = getLockedHeadStrict(LockedPlayer)
 	end
 
 	if lockedHead then
+		setCharacterAutoRotate(false)
+		pinCharacterAndGunToTarget(lockedHead.Position)
 		Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, lockedHead.Position)
+	else
+		setCharacterAutoRotate(true)
 	end
 end)
 
