@@ -16,25 +16,26 @@ end
 
 -- =================== CAU HINH MAC DINH ===================
 local CONFIG = {
+	AutoOpenMenu = true,   -- Tu mo menu khi vao game
 	AutoEnable = true,     -- Tu dong bat Aimbot khi chay script
 	AimbotEnabled = true,  -- Trang thai Aimbot
-	EspEnabled = false,    -- Trang thai ESP Player
-	FOV = 120,             -- Ban kinh vong tam (1 - 280)
+	EspEnabled = true,     -- Trang thai ESP Player
+	FOV = 140,             -- Ban kinh vong tam (1 - 250)
 	MinFOV = 1,
-	MaxFOV = 280,
-	Smoothness = 0.28,     -- 0.05 (muot) -> 1.0 (khoa cung)
-	TargetPart = "Head",   -- "Head" | "HumanoidRootPart"
-	TeamCheck = true,
-	WallCheck = false,
+	MaxFOV = 250,
+	HardPinHead = true,    -- true: ghim cung vao dau (khong Lerp lech)
+	Smoothness = 1.0,      -- Dung khi HardPinHead = false (0.05 -> 1.0)
+	TeamCheck = true,      -- Chi aim ke dich co the tac dong
+	WallCheck = false,     -- true: khong lock qua tuong
 	ShowFOV = true,
-	MaxDistance = 600,
+	MaxDistance = 800,
 	EspColor = Color3.fromRGB(255, 85, 165),
 }
 
 CONFIG.AimbotEnabled = CONFIG.AutoEnable
 
 local AimingHold = false
-local MenuOpen = false
+local MenuOpen = CONFIG.AutoOpenMenu
 local EspFolder = Instance.new("Folder")
 EspFolder.Name = "NoxassEspFolder"
 EspFolder.Parent = CoreGui
@@ -42,7 +43,7 @@ EspFolder.Parent = CoreGui
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = "NoxassAimbotGui"
 ScreenGui.ResetOnSpawn = false
-ScreenGui.IgnoreGuiInset = true -- QUAN TRONG: Can khit tam '+' tren mobile/PC
+ScreenGui.IgnoreGuiInset = true
 ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = CoreGui
 
@@ -91,10 +92,10 @@ addStroke(MenuBtn, Color3.fromRGB(165, 175, 190), 1.5, 0)
 -- =================== BANG MENU CHINH ===================
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "AimbotMenuFrame"
-MainFrame.Size = UDim2.fromOffset(230, 224)
-MainFrame.Position = UDim2.new(0.5, -115, 0.5, -112)
+MainFrame.Size = UDim2.fromOffset(236, 232)
+MainFrame.Position = UDim2.new(0.5, -118, 0.5, -116)
 MainFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
-MainFrame.Visible = false
+MainFrame.Visible = MenuOpen
 MainFrame.Active = true
 MainFrame.Parent = ScreenGui
 addCorner(MainFrame, 12)
@@ -111,7 +112,7 @@ local Title = Instance.new("TextLabel")
 Title.Size = UDim2.new(1, -40, 1, 0)
 Title.Position = UDim2.fromOffset(12, 0)
 Title.BackgroundTransparency = 1
-Title.Text = "noxass hub - Aimbot"
+Title.Text = "noxass hub - Aimbot v3"
 Title.TextColor3 = Color3.fromRGB(242, 245, 248)
 Title.TextSize = 13
 Title.Font = Enum.Font.GothamBold
@@ -129,7 +130,6 @@ CloseBtn.Font = Enum.Font.GothamBold
 CloseBtn.Parent = Header
 addCorner(CloseBtn, 8)
 
--- Ham keo tha
 local function makeDraggable(handle, target)
 	local dragging, dragStart, startPos, dragInput
 	handle.InputBegan:Connect(function(input)
@@ -157,7 +157,6 @@ end
 makeDraggable(MenuBtn, MenuBtn)
 makeDraggable(Header, MainFrame)
 
--- Nut Aimbot ON/OFF
 local AimbotBtn = Instance.new("TextButton")
 AimbotBtn.Size = UDim2.new(1, -20, 0, 36)
 AimbotBtn.Position = UDim2.fromOffset(10, 48)
@@ -168,7 +167,6 @@ AimbotBtn.Parent = MainFrame
 addCorner(AimbotBtn, 9)
 local aimStroke = addStroke(AimbotBtn, Color3.fromRGB(130, 140, 155), 1.3, 0)
 
--- Nut ESP Player ON/OFF
 local EspBtn = Instance.new("TextButton")
 EspBtn.Size = UDim2.new(1, -20, 0, 36)
 EspBtn.Position = UDim2.fromOffset(10, 92)
@@ -179,7 +177,6 @@ EspBtn.Parent = MainFrame
 addCorner(EspBtn, 9)
 local espStroke = addStroke(EspBtn, Color3.fromRGB(130, 140, 155), 1.3, 0)
 
--- Thanh truot chinh do dai / ban kinh tam ban (1 - 280)
 local FovLabel = Instance.new("TextLabel")
 FovLabel.Size = UDim2.new(1, -20, 0, 22)
 FovLabel.Position = UDim2.fromOffset(10, 140)
@@ -207,10 +204,10 @@ SliderFill.Parent = SliderBg
 addCorner(SliderFill, 8)
 
 local SliderHint = Instance.new("TextLabel")
-SliderHint.Size = UDim2.new(1, -20, 0, 18)
-SliderHint.Position = UDim2.fromOffset(10, 190)
+SliderHint.Size = UDim2.new(1, -20, 0, 22)
+SliderHint.Position = UDim2.fromOffset(10, 194)
 SliderHint.BackgroundTransparency = 1
-SliderHint.Text = "Kéo thanh để chỉnh (1 - 280)"
+SliderHint.Text = "Ghim đầu (1 - 250) • TeamCheck ON"
 SliderHint.TextColor3 = Color3.fromRGB(150, 160, 175)
 SliderHint.TextSize = 11
 SliderHint.Font = Enum.Font.Gotham
@@ -220,7 +217,7 @@ SliderHint.Parent = MainFrame
 -- =================== CAP NHAT TRANG THAI UI ===================
 local function refreshToggles()
 	if CONFIG.AimbotEnabled then
-		AimbotBtn.Text = "Aimbot: ON"
+		AimbotBtn.Text = "Aimbot: ON (Ghim đầu)"
 		AimbotBtn.BackgroundColor3 = Color3.fromRGB(68, 128, 86)
 		aimStroke.Color = Color3.fromRGB(185, 240, 200)
 	else
@@ -249,7 +246,6 @@ local function setFovValue(val)
 	FovCircle.Size = UDim2.fromOffset(val * 2, val * 2)
 end
 
--- Xu ly keo thanh truot FOV
 do
 	local sliding = false
 	local function updateFromInput(input)
@@ -277,6 +273,31 @@ do
 	end)
 end
 
+-- =================== KIEM TRA MUC TIEU TAC DONG DUOC ===================
+local function isEnemyTargetable(plr)
+	if not plr or plr == LocalPlayer then return false end
+	if CONFIG.TeamCheck then
+		if LocalPlayer.Team and plr.Team and plr.Team == LocalPlayer.Team then
+			return false
+		end
+		if LocalPlayer.TeamColor and plr.TeamColor and plr.TeamColor == LocalPlayer.TeamColor and not LocalPlayer.Neutral then
+			return false
+		end
+	end
+
+	local char = plr.Character
+	if not char then return false end
+	if char:FindFirstChildOfClass("ForceField") then return false end
+
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return false end
+
+	local root = char:FindFirstChild("HumanoidRootPart")
+	if not root or not root:IsA("BasePart") then return false end
+
+	return true
+end
+
 -- =================== ESP PLAYER ===================
 local function clearEsp()
 	for _, ch in ipairs(EspFolder:GetChildren()) do
@@ -288,7 +309,7 @@ local function refreshEsp()
 	clearEsp()
 	if not CONFIG.EspEnabled then return end
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LocalPlayer and plr.Character then
+		if isEnemyTargetable(plr) and plr.Character then
 			local hl = Instance.new("Highlight")
 			hl.Name = "Esp_" .. plr.Name
 			hl.Adornee = plr.Character
@@ -302,7 +323,6 @@ local function refreshEsp()
 	end
 end
 
--- Su kien nut bam
 MenuBtn.MouseButton1Click:Connect(function()
 	MenuOpen = not MenuOpen
 	MainFrame.Visible = MenuOpen
@@ -324,7 +344,6 @@ EspBtn.MouseButton1Click:Connect(function()
 	refreshToggles()
 end)
 
--- PC giu chuot phai de aim
 UserInputService.InputBegan:Connect(function(input, gp)
 	if gp then return end
 	if input.UserInputType == Enum.UserInputType.MouseButton2 then
@@ -337,7 +356,7 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
--- =================== LOGIC AIMBOT ===================
+-- =================== LOGIC AIMBOT GHIM DAU ===================
 local function isVisible(targetPart, originPos)
 	if not CONFIG.WallCheck then return true end
 	local params = RaycastParams.new()
@@ -347,7 +366,7 @@ local function isVisible(targetPart, originPos)
 	return Workspace:Raycast(originPos, dir, params) == nil
 end
 
-local function getClosestTarget()
+local function getClosestHeadTarget()
 	Camera = Workspace.CurrentCamera
 	if not Camera then return nil end
 
@@ -359,13 +378,11 @@ local function getClosestTarget()
 	local bestDist = CONFIG.FOV
 
 	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr ~= LocalPlayer and plr.Character then
-			if CONFIG.TeamCheck and LocalPlayer.Team and plr.Team == LocalPlayer.Team then
-				continue
-			end
-			local hum = plr.Character:FindFirstChildOfClass("Humanoid")
-			local part = plr.Character:FindFirstChild(CONFIG.TargetPart) or plr.Character:FindFirstChild("HumanoidRootPart")
-			if hum and hum.Health > 0 and part and part:IsA("BasePart") then
+		if isEnemyTargetable(plr) then
+			local char = plr.Character
+			local head = char:FindFirstChild("Head")
+			local part = (head and head:IsA("BasePart") and head) or char:FindFirstChild("HumanoidRootPart")
+			if part and part:IsA("BasePart") then
 				if (part.Position - originPos).Magnitude <= CONFIG.MaxDistance then
 					local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
 					if onScreen and screenPos.Z > 0 then
@@ -383,20 +400,18 @@ local function getClosestTarget()
 	return bestPart
 end
 
--- Cap nhat ESP dinh ky moi 1s khi dang bat
 local espAccum = 0
 RunService.RenderStepped:Connect(function(dt)
 	Camera = Workspace.CurrentCamera
 	if not Camera then return end
 
-	-- Cap nhat vong FOV luon nam chinh giua man hinh
 	FovCircle.Visible = CONFIG.ShowFOV
 	FovCircle.Position = UDim2.fromScale(0.5, 0.5)
 	FovCircle.Size = UDim2.fromOffset(CONFIG.FOV * 2, CONFIG.FOV * 2)
 
 	if CONFIG.EspEnabled then
 		espAccum += dt
-		if espAccum >= 1.0 then
+		if espAccum >= 0.75 then
 			espAccum = 0
 			refreshEsp()
 		end
@@ -405,14 +420,20 @@ RunService.RenderStepped:Connect(function(dt)
 	local shouldAim = CONFIG.AimbotEnabled and (UserInputService.TouchEnabled or AimingHold)
 	if not shouldAim then return end
 
-	local target = getClosestTarget()
+	local target = getClosestHeadTarget()
 	if target then
 		local currentCF = Camera.CFrame
 		local desiredCF = CFrame.lookAt(currentCF.Position, target.Position)
-		Camera.CFrame = currentCF:Lerp(desiredCF, math.clamp(CONFIG.Smoothness, 0.01, 1))
+		if CONFIG.HardPinHead then
+			Camera.CFrame = desiredCF
+		else
+			Camera.CFrame = currentCF:Lerp(desiredCF, math.clamp(CONFIG.Smoothness, 0.01, 1))
+		end
 	end
 end)
 
--- Khoi tao ban dau
 refreshToggles()
 setFovValue(CONFIG.FOV)
+if CONFIG.EspEnabled then
+	refreshEsp()
+end
