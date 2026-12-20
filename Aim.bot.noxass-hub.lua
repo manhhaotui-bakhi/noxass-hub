@@ -37,7 +37,6 @@ local MenuOpen = CONFIG.AutoOpenMenu
 local LockSuspended = false
 local LockedPlayer = nil
 
--- Bo qua dong doi (neu game khong dung Teams)
 local IgnoredPlayerNames = {
 	-- Vi du: ["ten_dong_doi"] = true,
 }
@@ -437,6 +436,11 @@ local function pinCharacterAndGunToTarget(targetPos)
 	local char = LocalPlayer.Character
 	if not char then return end
 
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if hum and hum.AutoRotate then
+		hum.AutoRotate = false
+	end
+
 	local root = char:FindFirstChild("HumanoidRootPart")
 	if root and root:IsA("BasePart") then
 		local toTargetXZ = Vector3.new(targetPos.X - root.Position.X, 0, targetPos.Z - root.Position.Z)
@@ -509,6 +513,8 @@ local function pickNewLockedPlayer()
 end
 
 local espAccum = 0
+local lastLockedHead = nil
+
 pcall(function() RunService:UnbindFromRenderStep(LOCK_BIND_NAME) end)
 
 RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt)
@@ -529,6 +535,7 @@ RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1
 
 	local shouldAim = CONFIG.AimbotEnabled and (not LockSuspended) and (UserInputService.TouchEnabled or AimingHold)
 	if not shouldAim then
+		lastLockedHead = nil
 		setCharacterAutoRotate(true)
 		return
 	end
@@ -539,6 +546,7 @@ RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1
 		lockedHead = getLockedHeadStrict(LockedPlayer)
 	end
 
+	lastLockedHead = lockedHead
 	if lockedHead then
 		setCharacterAutoRotate(false)
 		pinCharacterAndGunToTarget(lockedHead.Position)
@@ -546,6 +554,16 @@ RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1
 	else
 		setCharacterAutoRotate(true)
 	end
+end)
+
+-- Chot lai yaw + camera sau cung neu Rivals de lai o RenderStepped
+RunService.RenderStepped:Connect(function()
+	if not lastLockedHead or not CONFIG.AimbotEnabled or LockSuspended then return end
+	if not (UserInputService.TouchEnabled or AimingHold) then return end
+	Camera = Workspace.CurrentCamera
+	if not Camera then return end
+	pinCharacterAndGunToTarget(lastLockedHead.Position)
+	Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, lastLockedHead.Position)
 end)
 
 refreshToggles()
