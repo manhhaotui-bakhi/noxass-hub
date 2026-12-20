@@ -37,6 +37,11 @@ local MenuOpen = CONFIG.AutoOpenMenu
 local LockSuspended = false
 local LockedPlayer = nil
 
+-- Bo qua dong doi (neu game khong dung Teams)
+local IgnoredPlayerNames = {
+	-- Vi du: ["ten_dong_doi"] = true,
+}
+
 local EspFolder = Instance.new("Folder")
 EspFolder.Name = "NoxassEspFolder"
 EspFolder.Parent = CoreGui
@@ -307,6 +312,8 @@ end
 -- =================== KIEM TRA MUC TIEU TAC DONG DUOC ===================
 local function isEnemyTargetable(plr)
 	if not plr or plr == LocalPlayer then return false end
+	if IgnoredPlayerNames[string.lower(plr.Name)] then return false end
+
 	if CONFIG.TeamCheck then
 		if LocalPlayer.Team and plr.Team and plr.Team == LocalPlayer.Team then
 			return false
