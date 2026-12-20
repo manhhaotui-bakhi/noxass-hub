@@ -1,6 +1,7 @@
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
 local CoreGui = game:GetService("CoreGui")
 local UserInputService = game:GetService("UserInputService")
 
@@ -20,7 +21,8 @@ local CONFIG = {
 	AutoEnable = true,
 	AimbotEnabled = true,
 	EspEnabled = true,
-	FOV = 140,             -- 1 - 250
+	LowTextureEnabled = true, -- Giam texture & hieu ung trang tri cho do lag
+	FOV = 140,                -- 1 - 250
 	MinFOV = 1,
 	MaxFOV = 250,
 	TeamCheck = true,
@@ -114,8 +116,8 @@ addStroke(MenuBtn, Color3.fromRGB(165, 175, 190), 1.5, 0)
 -- =================== BANG MENU CHINH ===================
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "AimbotMenuFrame"
-MainFrame.Size = UDim2.fromOffset(236, 232)
-MainFrame.Position = UDim2.new(0.5, -118, 0.5, -116)
+MainFrame.Size = UDim2.fromOffset(236, 276)
+MainFrame.Position = UDim2.new(0.5, -118, 0.5, -138)
 MainFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
 MainFrame.Visible = MenuOpen
 MainFrame.Active = true
@@ -199,9 +201,19 @@ EspBtn.Parent = MainFrame
 addCorner(EspBtn, 9)
 local espStroke = addStroke(EspBtn, Color3.fromRGB(130, 140, 155), 1.3, 0)
 
+local TextureBtn = Instance.new("TextButton")
+TextureBtn.Size = UDim2.new(1, -20, 0, 36)
+TextureBtn.Position = UDim2.fromOffset(10, 136)
+TextureBtn.TextSize = 13
+TextureBtn.Font = Enum.Font.GothamBold
+TextureBtn.TextColor3 = Color3.fromRGB(245, 248, 252)
+TextureBtn.Parent = MainFrame
+addCorner(TextureBtn, 9)
+local texStroke = addStroke(TextureBtn, Color3.fromRGB(130, 140, 155), 1.3, 0)
+
 local FovLabel = Instance.new("TextLabel")
 FovLabel.Size = UDim2.new(1, -20, 0, 22)
-FovLabel.Position = UDim2.fromOffset(10, 140)
+FovLabel.Position = UDim2.fromOffset(10, 182)
 FovLabel.BackgroundTransparency = 1
 FovLabel.Text = "Tâm bắn (FOV): " .. tostring(CONFIG.FOV)
 FovLabel.TextColor3 = Color3.fromRGB(220, 228, 238)
@@ -212,7 +224,7 @@ FovLabel.Parent = MainFrame
 
 local SliderBg = Instance.new("Frame")
 SliderBg.Size = UDim2.new(1, -20, 0, 16)
-SliderBg.Position = UDim2.fromOffset(10, 168)
+SliderBg.Position = UDim2.fromOffset(10, 210)
 SliderBg.BackgroundColor3 = Color3.fromRGB(42, 46, 56)
 SliderBg.Parent = MainFrame
 addCorner(SliderBg, 8)
@@ -227,14 +239,93 @@ addCorner(SliderFill, 8)
 
 local SliderHint = Instance.new("TextLabel")
 SliderHint.Size = UDim2.new(1, -20, 0, 22)
-SliderHint.Position = UDim2.fromOffset(10, 194)
+SliderHint.Position = UDim2.fromOffset(10, 238)
 SliderHint.BackgroundTransparency = 1
-SliderHint.Text = "Ghim đầu cố định (1 - 250)"
+SliderHint.Text = "Ghim đầu cố định (1 - 250) • Giảm lag"
 SliderHint.TextColor3 = Color3.fromRGB(150, 160, 175)
 SliderHint.TextSize = 11
 SliderHint.Font = Enum.Font.Gotham
 SliderHint.TextXAlignment = Enum.TextXAlignment.Left
 SliderHint.Parent = MainFrame
+
+-- =================== GIAM TEXTURE & HIEU UNG TRANG TRI ===================
+local LowTexApplied = false
+local SavedLighting = nil
+local SavedParts = {}
+local SavedEffects = {}
+
+local function applyLowTexture(enable)
+	if enable then
+		if SavedLighting == nil then
+			SavedLighting = {
+				GlobalShadows = Lighting.GlobalShadows,
+				EnvironmentSpecularScale = pcall(function() return Lighting.EnvironmentSpecularScale end) and Lighting.EnvironmentSpecularScale or nil,
+				EnvironmentDiffuseScale = pcall(function() return Lighting.EnvironmentDiffuseScale end) and Lighting.EnvironmentDiffuseScale or nil,
+			}
+		end
+		pcall(function()
+			Lighting.GlobalShadows = false
+			if SavedLighting.EnvironmentSpecularScale ~= nil then Lighting.EnvironmentSpecularScale = 0 end
+			if SavedLighting.EnvironmentDiffuseScale ~= nil then Lighting.EnvironmentDiffuseScale = 0 end
+		end)
+
+		for _, obj in ipairs(Workspace:GetDescendants()) do
+			if obj:IsA("BasePart") then
+				if SavedParts[obj] == nil then
+					SavedParts[obj] = { Material = obj.Material, CastShadow = obj.CastShadow }
+				end
+				pcall(function()
+					obj.Material = Enum.Material.SmoothPlastic
+					obj.CastShadow = false
+				end)
+			elseif obj:IsA("Decal") or obj:IsA("Texture") then
+				if SavedEffects[obj] == nil then
+					SavedEffects[obj] = { Enabled = obj.Transparency, Kind = "Tex", Transparency = obj.Transparency }
+				end
+				pcall(function() obj.Transparency = 1 end)
+			elseif obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") or obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") or obj:IsA("PointLight") or obj:IsA("SurfaceLight") or obj:IsA("SpotLight") then
+				if SavedEffects[obj] == nil then
+					SavedEffects[obj] = { Enabled = obj.Enabled, Kind = "Fx" }
+				end
+				pcall(function() obj.Enabled = false end)
+			elseif obj:IsA("PostEffect") then
+				if SavedEffects[obj] == nil then
+					SavedEffects[obj] = { Enabled = obj.Enabled, Kind = "Fx" }
+				end
+				pcall(function() obj.Enabled = false end)
+			end
+		end
+		LowTexApplied = true
+	elseif LowTexApplied then
+		if SavedLighting then
+			pcall(function()
+				Lighting.GlobalShadows = SavedLighting.GlobalShadows
+				if SavedLighting.EnvironmentSpecularScale ~= nil then Lighting.EnvironmentSpecularScale = SavedLighting.EnvironmentSpecularScale end
+				if SavedLighting.EnvironmentDiffuseScale ~= nil then Lighting.EnvironmentDiffuseScale = SavedLighting.EnvironmentDiffuseScale end
+			end)
+		end
+		for obj, data in pairs(SavedParts) do
+			if obj and obj.Parent then
+				pcall(function()
+					obj.Material = data.Material
+					obj.CastShadow = data.CastShadow
+				end)
+			end
+		end
+		for obj, data in pairs(SavedEffects) do
+			if obj and obj.Parent then
+				pcall(function()
+					if data.Kind == "Tex" then
+						obj.Transparency = data.Transparency
+					else
+						obj.Enabled = data.Enabled
+					end
+				end)
+			end
+		end
+		LowTexApplied = false
+	end
+end
 
 -- =================== CAP NHAT TRANG THAI UI ===================
 local function refreshUnaimBtn()
@@ -269,6 +360,17 @@ local function refreshToggles()
 		EspBtn.BackgroundColor3 = Color3.fromRGB(36, 40, 48)
 		espStroke.Color = Color3.fromRGB(110, 120, 135)
 	end
+
+	if CONFIG.LowTextureEnabled then
+		TextureBtn.Text = "Giảm Texture: ON"
+		TextureBtn.BackgroundColor3 = Color3.fromRGB(58, 102, 148)
+		texStroke.Color = Color3.fromRGB(175, 218, 255)
+	else
+		TextureBtn.Text = "Giảm Texture: OFF"
+		TextureBtn.BackgroundColor3 = Color3.fromRGB(36, 40, 48)
+		texStroke.Color = Color3.fromRGB(110, 120, 135)
+	end
+
 	refreshUnaimBtn()
 end
 
@@ -398,6 +500,12 @@ end)
 EspBtn.MouseButton1Click:Connect(function()
 	CONFIG.EspEnabled = not CONFIG.EspEnabled
 	refreshEsp()
+	refreshToggles()
+end)
+
+TextureBtn.MouseButton1Click:Connect(function()
+	CONFIG.LowTextureEnabled = not CONFIG.LowTextureEnabled
+	applyLowTexture(CONFIG.LowTextureEnabled)
 	refreshToggles()
 end)
 
@@ -556,7 +664,6 @@ RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1
 	end
 end)
 
--- Chot lai yaw + camera sau cung neu Rivals de lai o RenderStepped
 RunService.RenderStepped:Connect(function()
 	if not lastLockedHead or not CONFIG.AimbotEnabled or LockSuspended then return end
 	if not (UserInputService.TouchEnabled or AimingHold) then return end
@@ -568,6 +675,9 @@ end)
 
 refreshToggles()
 setFovValue(CONFIG.FOV)
+if CONFIG.LowTextureEnabled then
+	applyLowTexture(true)
+end
 if CONFIG.EspEnabled then
 	refreshEsp()
 end
