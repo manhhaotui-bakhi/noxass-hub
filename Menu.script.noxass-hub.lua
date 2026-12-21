@@ -1,743 +1,488 @@
+-- Noxass Hub (Multi-Tab: Aimbot | FTAP | Heavy Fish)
+-- Dán thay toàn bộ script cũ (không rút gọn)
+
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local Workspace = game:GetService("Workspace")
-local CoreGui = game:GetService("CoreGui")
 local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local GuiService = game:GetService("GuiService")
+local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
 
 local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local Camera = Workspace.CurrentCamera
 
-for _, name in ipairs({ "NoxassChessAdvisorGui", "NoxassChessArrowFolder" }) do
-	local old = CoreGui:FindFirstChild(name)
-	if old then
-		pcall(function() old:Destroy() end)
-	end
+-- ==================== CẤU HÌNH CHUNG ====================
+local HubConfig = {
+	ActiveTab = "HeavyFish", -- "Aimbot" | "FTAP" | "HeavyFish"
+
+	-- Aimbot
+	AimEnabled = false,
+	AimSmooth = 0.22,
+	AimFOV = 160,
+	AimPart = "Head",
+	TeamCheck = true,
+
+	-- FTAP (Fling Things and People)
+	FtapAutoGrab = false,
+	FtapAuraRadius = 22,
+	FtapPower = 180,
+
+	-- Heavy Fish (giữ nguyên logic từ bản trước)
+	FishMode = 1, -- 1: Spam/PD giữ giữa xanh | 2: Cố định xanh vào lá
+	FishEnabled = false,
+	FishAutoCast = true,
+	FishSpamInterval = 0.045,
+	FishDeadzone = 0.03,
+	FishKp = 1.6,
+	FishKd = 0.35,
+	FishLockSmoothness = 1.0,
+}
+
+-- ==================== UI HUB (MOBILE) ====================
+local oldGui = PlayerGui:FindFirstChild("NoxassHubGui")
+if oldGui then oldGui:Destroy() end
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "NoxassHubGui"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = PlayerGui
+
+local Main = Instance.new("Frame")
+Main.Size = UDim2.new(0, 290, 0, 235)
+Main.Position = UDim2.new(0, 14, 0.24, 0)
+Main.BackgroundColor3 = Color3.fromRGB(20, 22, 32)
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Draggable = true
+Main.Parent = ScreenGui
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 12)
+
+local Header = Instance.new("TextLabel")
+Header.Size = UDim2.new(1, -16, 0, 28)
+Header.Position = UDim2.new(0, 8, 0, 4)
+Header.BackgroundTransparency = 1
+Header.Text = "🎀 Noxass Hub"
+Header.TextColor3 = Color3.fromRGB(255, 205, 235)
+Header.Font = Enum.Font.GothamBold
+Header.TextSize = 15
+Header.TextXAlignment = Enum.TextXAlignment.Left
+Header.Parent = Main
+
+local TabBar = Instance.new("Frame")
+TabBar.Size = UDim2.new(1, -16, 0, 30)
+TabBar.Position = UDim2.new(0, 8, 0, 34)
+TabBar.BackgroundTransparency = 1
+TabBar.Parent = Main
+
+local function makeTabBtn(text, xScale, order)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(0.32, 0, 1, 0)
+	b.Position = UDim2.new(xScale, 0, 0, 0)
+	b.BackgroundColor3 = Color3.fromRGB(38, 42, 60)
+	b.Text = text
+	b.TextColor3 = Color3.new(1, 1, 1)
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 12
+	b.Parent = TabBar
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
+	return b
 end
 
-local CHESS_CONFIG = {
-	LogoSize = 46,
-	SearchDepth = 3,
-	MaxScanRadius = 45,
-	AutoSuggestInterval = 2.5,
-}
+local TabAim = makeTabBtn("Aimbot", 0, 1)
+local TabFtap = makeTabBtn("FTAP", 0.34, 2)
+local TabFish = makeTabBtn("Heavy Fish", 0.68, 3)
 
-local State = {
-	ChatOpen = true,
-	MySide = "w",
-	AutoSuggest = false,
-	ShowArrow = true,
-	LastBoardHash = "",
-	BoardBounds = nil,
-	LastMove = nil,
-}
-
-local PIECE_VALUES = {
-	P = 100, N = 320, B = 330, R = 500, Q = 900, K = 20000,
-	p = -100, n = -320, b = -330, r = -500, q = -900, k = -20000,
-}
-
-local PIECE_VN_NAME = {
-	P = "Tốt", N = "Mã", B = "Tượng", R = "Xe", Q = "Hậu", K = "Vua",
-	p = "Tốt", n = "Mã", b = "Tượng", r = "Xe", q = "Hậu", k = "Vua",
-}
-
-local FILES = { "a", "b", "c", "d", "e", "f", "g", "h" }
-
-local function coordToAlgebraic(r, c)
-	return FILES[c] .. tostring(9 - r)
+local function makePage()
+	local p = Instance.new("Frame")
+	p.Size = UDim2.new(1, -16, 1, -76)
+	p.Position = UDim2.new(0, 8, 0, 70)
+	p.BackgroundTransparency = 1
+	p.Visible = false
+	p.Parent = Main
+	return p
 end
 
--- =================== MUI TEN 3D & 2D CHI NUOC DI ===================
-local ArrowFolder = Instance.new("Folder")
-ArrowFolder.Name = "NoxassChessArrowFolder"
-ArrowFolder.Parent = CoreGui
+local PageAim = makePage()
+local PageFtap = makePage()
+local PageFish = makePage()
 
-local fromMarkerPart = Instance.new("Part")
-fromMarkerPart.Name = "FromSquareMarker"
-fromMarkerPart.Shape = Enum.PartType.Cylinder
-fromMarkerPart.Material = Enum.Material.Neon
-fromMarkerPart.Color = Color3.fromRGB(255, 210, 75)
-fromMarkerPart.Transparency = 0.35
-fromMarkerPart.CanCollide = false
-fromMarkerPart.Anchored = true
-fromMarkerPart.Size = Vector3.new(0.4, 2.2, 2.2)
-fromMarkerPart.Parent = ArrowFolder
+local function makeToggle(parent, y, label, onColor, offColor)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, 0, 0, 34)
+	btn.Position = UDim2.new(0, 0, 0, y)
+	btn.BackgroundColor3 = offColor or Color3.fromRGB(185, 60, 105)
+	btn.Text = label
+	btn.TextColor3 = Color3.new(1, 1, 1)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 12
+	btn.Parent = parent
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+	return btn
+end
 
-local toMarkerPart = Instance.new("Part")
-toMarkerPart.Name = "ToSquareMarker"
-toMarkerPart.Shape = Enum.PartType.Cylinder
-toMarkerPart.Material = Enum.Material.Neon
-toMarkerPart.Color = Color3.fromRGB(75, 235, 145)
-toMarkerPart.Transparency = 0.25
-toMarkerPart.CanCollide = false
-toMarkerPart.Anchored = true
-toMarkerPart.Size = Vector3.new(0.6, 2.5, 2.5)
-toMarkerPart.Parent = ArrowFolder
+-- ==================== MODULE 1: AIMBOT ====================
+local AimToggle = makeToggle(PageAim, 0, "Aimbot: OFF")
+local AimTeamBtn = makeToggle(PageAim, 42, "Team Check: ON", Color3.fromRGB(45, 155, 110), Color3.fromRGB(70, 75, 95))
+AimTeamBtn.BackgroundColor3 = Color3.fromRGB(45, 155, 110)
 
-local shaftPart = Instance.new("Part")
-shaftPart.Name = "MoveArrowShaft"
-shaftPart.Material = Enum.Material.Neon
-shaftPart.Color = Color3.fromRGB(80, 220, 255)
-shaftPart.Transparency = 0.2
-shaftPart.CanCollide = false
-shaftPart.Anchored = true
-shaftPart.Size = Vector3.new(0.35, 0.35, 1)
-shaftPart.Parent = ArrowFolder
+local FovCircle = Drawing and Drawing.new("Circle") or nil
+if FovCircle then
+	FovCircle.Thickness = 1.5
+	FovCircle.NumSides = 48
+	FovCircle.Filled = false
+	FovCircle.Color = Color3.fromRGB(255, 170, 220)
+	FovCircle.Visible = false
+end
 
-local headConePart = Instance.new("Part")
-headConePart.Name = "MoveArrowHead"
-headConePart.Material = Enum.Material.Neon
-headConePart.Color = Color3.fromRGB(80, 255, 165)
-headConePart.Transparency = 0.1
-headConePart.CanCollide = false
-headConePart.Anchored = true
-headConePart.Size = Vector3.new(1.1, 0.45, 1.3)
-headConePart.Parent = ArrowFolder
+local function getClosestTarget()
+	Camera = Workspace.CurrentCamera
+	if not Camera then return nil end
+	local center = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
+	local bestPart, bestDist = nil, HubConfig.AimFOV
 
-local function clearArrowVisuals()
-	for _, p in ipairs({ fromMarkerPart, toMarkerPart, shaftPart, headConePart }) do
-		if p and p.Parent then
-			pcall(function() p.Parent = nil end)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			if HubConfig.TeamCheck and plr.Team and LocalPlayer.Team and plr.Team == LocalPlayer.Team then
+				continue
+			end
+			local char = plr.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local part = char and (char:FindFirstChild(HubConfig.AimPart) or char:FindFirstChild("HumanoidRootPart"))
+			if hum and hum.Health > 0 and part then
+				local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
+				if onScreen and pos.Z > 0 then
+					local d = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+					if d < bestDist then
+						bestDist = d
+						bestPart = part
+					end
+				end
+			end
 		end
 	end
+	return bestPart
 end
 
-local function cellToWorldPos(r, c, bounds)
-	if not bounds then return nil end
-	local fx = (c - 0.5) / 8
-	local fz = (r - 0.5) / 8
-	local wx = bounds.minX + (fx * bounds.spanX)
-	local wz = bounds.minZ + (fz * bounds.spanZ)
-	return Vector3.new(wx, bounds.y + 0.8, wz)
-end
+AimToggle.MouseButton1Click:Connect(function()
+	HubConfig.AimEnabled = not HubConfig.AimEnabled
+	AimToggle.Text = HubConfig.AimEnabled and "Aimbot: ON" or "Aimbot: OFF"
+	AimToggle.BackgroundColor3 = HubConfig.AimEnabled and Color3.fromRGB(45, 175, 105) or Color3.fromRGB(185, 60, 105)
+end)
 
-local function updateMoveArrow3D(move, bounds)
-	if not State.ShowArrow or not move or not bounds then
-		clearArrowVisuals()
-		return
-	end
+AimTeamBtn.MouseButton1Click:Connect(function()
+	HubConfig.TeamCheck = not HubConfig.TeamCheck
+	AimTeamBtn.Text = HubConfig.TeamCheck and "Team Check: ON" or "Team Check: OFF"
+	AimTeamBtn.BackgroundColor3 = HubConfig.TeamCheck and Color3.fromRGB(45, 155, 110) or Color3.fromRGB(70, 75, 95)
+end)
 
-	local pFrom = cellToWorldPos(move.r1, move.c1, bounds)
-	local pTo = cellToWorldPos(move.r2, move.c2, bounds)
-	if not pFrom or not pTo then
-		clearArrowVisuals()
-		return
-	end
+-- ==================== MODULE 2: FTAP ====================
+local FtapGrabBtn = makeToggle(PageFtap, 0, "FTAP Auto Grab: OFF")
+local FtapFlingBtn = makeToggle(PageFtap, 42, "FTAP Impulse Aura (1x)", Color3.fromRGB(60, 110, 195), Color3.fromRGB(60, 110, 195))
 
-	pcall(function()
-		fromMarkerPart.Parent = ArrowFolder
-		fromMarkerPart.CFrame = CFrame.new(pFrom) * CFrame.Angles(0, 0, math.rad(90))
-
-		toMarkerPart.Parent = ArrowFolder
-		toMarkerPart.CFrame = CFrame.new(pTo + Vector3.new(0, 0.25, 0)) * CFrame.Angles(0, 0, math.rad(90))
-
-		local delta = pTo - pFrom
-		local dist = math.max(delta.Magnitude, 0.2)
-		local dir = delta.Unit
-
-		shaftPart.Parent = ArrowFolder
-		shaftPart.Size = Vector3.new(0.32, 0.32, dist)
-		shaftPart.CFrame = CFrame.lookAt(pFrom + (dir * (dist * 0.5)) + Vector3.new(0, 0.6, 0), pTo + Vector3.new(0, 0.6, 0))
-
-		headConePart.Parent = ArrowFolder
-		headConePart.CFrame = CFrame.lookAt(pTo + Vector3.new(0, 0.75, 0), pTo + dir + Vector3.new(0, 0.75, 0))
-	end)
-end
-
--- =================== NHAN DIEN QUAN CO TU MAP ===================
-local function parsePieceCode(nameStr)
-	local s = string.lower(nameStr or "")
-	local isBlack = string.find(s, "black") or string.find(s, "dark") or string.find(s, "purple") or string.find(s, "_b") or string.sub(s, 1, 1) == "b"
-	local isWhite = string.find(s, "white") or string.find(s, "light") or string.find(s, "_w") or string.sub(s, 1, 1) == "w"
-
-	local pType = nil
-	if string.find(s, "pawn") or string.find(s, "tot") then pType = "P"
-	elseif string.find(s, "knight") or string.find(s, "horse") or string.find(s, "ma") then pType = "N"
-	elseif string.find(s, "bishop") or string.find(s, "tuong") then pType = "B"
-	elseif string.find(s, "rook") or string.find(s, "castle") or string.find(s, "xe") then pType = "R"
-	elseif string.find(s, "queen") or string.find(s, "hau") then pType = "Q"
-	elseif string.find(s, "king") or string.find(s, "vua") then pType = "K"
-	end
-
-	if not pType then return nil end
-	if isBlack and not isWhite then
-		return string.lower(pType)
-	end
-	return pType
-end
-
-local function scanNearestChessBoard()
+local function flingNearbyParts()
 	local char = LocalPlayer.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
-	local myPos = root and root.Position or Vector3.zero
+	if not root then return end
 
-	local rawPieces = {}
 	for _, obj in ipairs(Workspace:GetDescendants()) do
-		if (obj:IsA("BasePart") or obj:IsA("Model")) and not Players:GetPlayerFromCharacter(obj) then
-			local code = parsePieceCode(obj.Name)
-			if code then
-				local pos = obj:IsA("BasePart") and obj.Position or (obj.PrimaryPart and obj.PrimaryPart.Position)
-				if not pos and obj:IsA("Model") then
-					local bp = obj:FindFirstChildWhichIsA("BasePart")
-					pos = bp and bp.Position
+		if obj:IsA("BasePart") and not obj.Anchored and not obj:IsDescendantOf(char) then
+			local dist = (obj.Position - root.Position).Magnitude
+			if dist <= HubConfig.FtapAuraRadius then
+				local dir = (obj.Position - root.Position).Unit
+				pcall(function()
+					if obj.ReceiveAge == 0 or not obj:IsDescendantOf(Players) then
+						obj.AssemblyLinearVelocity = dir * HubConfig.FtapPower + Vector3.new(0, HubConfig.FtapPower * 0.45, 0)
+					end
+				end)
+			end
+		end
+	end
+end
+
+FtapGrabBtn.MouseButton1Click:Connect(function()
+	HubConfig.FtapAutoGrab = not HubConfig.FtapAutoGrab
+	FtapGrabBtn.Text = HubConfig.FtapAutoGrab and "FTAP Auto Grab: ON" or "FTAP Auto Grab: OFF"
+	FtapGrabBtn.BackgroundColor3 = HubConfig.FtapAutoGrab and Color3.fromRGB(45, 175, 105) or Color3.fromRGB(185, 60, 105)
+end)
+
+FtapFlingBtn.MouseButton1Click:Connect(function()
+	flingNearbyParts()
+end)
+
+-- ==================== MODULE 3: HEAVY FISH ====================
+local FishToggle = makeToggle(PageFish, 0, "Auto Fish: OFF")
+local FishModeBtn = makeToggle(PageFish, 42, "Mode 1: Spam giữ giữa xanh", Color3.fromRGB(48, 95, 175), Color3.fromRGB(48, 95, 175))
+local FishCastBtn = makeToggle(PageFish, 84, "Auto Cast: ON", Color3.fromRGB(42, 70, 62), Color3.fromRGB(70, 46, 52))
+
+local function isIgnoredGui(obj)
+	local cur = obj
+	while cur do
+		if cur.Name == "NoxassHubGui" or cur.Name == "GeminiFishHub" then
+			return true
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+local function colorDist(c1, c2)
+	local dr, dg, db = c1.R - c2.R, c1.G - c2.G, c1.B - c2.B
+	return math.sqrt(dr * dr + dg * dg + db * db)
+end
+
+local function looksGreen(c)
+	return (c.G > 0.45 and c.G > c.R * 1.25 and c.G > c.B * 1.15) or colorDist(c, Color3.fromRGB(80, 220, 120)) < 0.35
+end
+
+local function looksBlue(c)
+	return (c.B > 0.55 and c.B > c.R * 1.35) or colorDist(c, Color3.fromRGB(40, 170, 255)) < 0.32
+end
+
+local function findCastButton()
+	for _, gui in ipairs(PlayerGui:GetDescendants()) do
+		if not isIgnoredGui(gui) and (gui:IsA("TextButton") or gui:IsA("ImageButton")) and gui.Visible then
+			local n = string.lower(gui.Name)
+			if string.find(n, "cast") or string.find(n, "fish") or string.find(n, "cau") or string.find(n, "reel") then
+				return gui
+			end
+			if gui:IsA("TextButton") then
+				local t = string.lower(gui.Text or "")
+				if string.find(t, "câu cá") or string.find(t, "cast") or string.find(t, "fish") then
+					return gui
 				end
-				if pos and (myPos == Vector3.zero or (pos - myPos).Magnitude <= CHESS_CONFIG.MaxScanRadius) then
-					table.insert(rawPieces, { code = code, pos = pos })
+			end
+		end
+	end
+	return nil
+end
+
+local function findFishingBars()
+	local greenBar, blueBar, container = nil, nil, nil
+	local bestGreenArea, bestBlueArea = 0, math.huge
+
+	for _, gui in ipairs(PlayerGui:GetDescendants()) do
+		if not isIgnoredGui(gui) and gui:IsA("GuiObject") and gui.Visible then
+			local size = gui.AbsoluteSize
+			local area = size.X * size.Y
+			if area > 20 then
+				local bg = gui.BackgroundColor3
+				local nameLower = string.lower(gui.Name)
+
+				local isGreen = looksGreen(bg) or string.find(nameLower, "green") or string.find(nameLower, "safe") or string.find(nameLower, "zone") or string.find(nameLower, "target")
+				local isBlue = looksBlue(bg) or string.find(nameLower, "blue") or string.find(nameLower, "pointer") or string.find(nameLower, "cursor") or string.find(nameLower, "bar")
+
+				if gui:IsA("ImageLabel") or gui:IsA("ImageButton") then
+					local ic = gui.ImageColor3
+					if looksGreen(ic) then isGreen = true end
+					if looksBlue(ic) then isBlue = true end
+				end
+
+				if isGreen and not isBlue then
+					if area > bestGreenArea then
+						bestGreenArea = area
+						greenBar = gui
+						if gui.Parent and gui.Parent:IsA("GuiObject") then container = gui.Parent end
+					end
+				elseif isBlue and size.X > 0 and size.Y > 0 and area < bestBlueArea then
+					bestBlueArea = area
+					blueBar = gui
 				end
 			end
 		end
 	end
 
-	if #rawPieces < 4 then
-		return nil, "Chưa thấy đủ quân cờ quanh nhân vật (hãy lại gần bàn cờ đang chơi nhé!)."
+	if container == nil and greenBar and greenBar.Parent and greenBar.Parent:IsA("GuiObject") then
+		container = greenBar.Parent
 	end
-
-	local minX, maxX = math.huge, -math.huge
-	local minZ, maxZ = math.huge, -math.huge
-	local sumY, countY = 0, 0
-	for _, item in ipairs(rawPieces) do
-		minX = math.min(minX, item.pos.X)
-		maxX = math.max(maxX, item.pos.X)
-		minZ = math.min(minZ, item.pos.Z)
-		maxZ = math.max(maxZ, item.pos.Z)
-		sumY += item.pos.Y
-		countY += 1
-	end
-
-	local spanX = math.max(maxX - minX, 1)
-	local spanZ = math.max(maxZ - minZ, 1)
-	local bounds = {
-		minX = minX,
-		maxX = maxX,
-		minZ = minZ,
-		maxZ = maxZ,
-		spanX = spanX,
-		spanZ = spanZ,
-		y = countY > 0 and (sumY / countY) or 0,
-	}
-
-	local board = {}
-	for r = 1, 8 do
-		board[r] = {}
-		for c = 1, 8 do
-			board[r][c] = "."
-		end
-	end
-
-	for _, item in ipairs(rawPieces) do
-		local c = math.clamp(math.floor(((item.pos.X - minX) / spanX) * 7.99) + 1, 1, 8)
-		local r = math.clamp(math.floor(((item.pos.Z - minZ) / spanZ) * 7.99) + 1, 1, 8)
-		board[r][c] = item.code
-	end
-
-	return board, nil, bounds
+	return greenBar, blueBar, container
 end
 
--- =================== BO NAO AI CO VUA (MINIMAX ALPHA-BETA) ===================
-local function isWhitePiece(p) return p ~= "." and string.upper(p) == p end
-local function isBlackPiece(p) return p ~= "." and string.lower(p) == p end
+local isHolding = false
+local lastSpamTick = 0
+local lastCastTick = 0
+local prevError = 0
 
-local function cloneBoard(b)
-	local nb = {}
-	for r = 1, 8 do
-		nb[r] = {}
-		for c = 1, 8 do nb[r][c] = b[r][c] end
-	end
-	return nb
-end
-
-local function evaluateBoard(b)
-	local score = 0
-	for r = 1, 8 do
-		for c = 1, 8 do
-			local p = b[r][c]
-			if p ~= "." then
-				local val = PIECE_VALUES[p] or 0
-				if (r == 4 or r == 5) and (c == 4 or c == 5) then
-					val += isWhitePiece(p) and 18 or -18
-				end
-				score += val
+local function setHoldState(state)
+	if state == isHolding then return end
+	isHolding = state
+	local btn = findCastButton()
+	if btn then
+		pcall(function()
+			for _, conn in ipairs(getconnections and getconnections(state and btn.MouseButton1Down or btn.MouseButton1Up) or {}) do
+				conn:Fire()
 			end
-		end
+		end)
+		if state then pcall(function() firesignal(btn.MouseButton1Down) end) else pcall(function() firesignal(btn.MouseButton1Up) end) end
 	end
-	return score
+	if VirtualInputManager then
+		local pos = Vector2.new(800, 420)
+		if btn then
+			pos = btn.AbsolutePosition + (btn.AbsoluteSize * 0.5) + GuiService:GetGuiInset()
+		end
+		pcall(function() VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, state, game, 1) end)
+	end
 end
 
-local function generateMovesForSide(b, side)
-	local moves = {}
-	local wantWhite = (side == "w")
-
-	local function canLand(r, c)
-		if r < 1 or r > 8 or c < 1 or c > 8 then return false, false end
-		local target = b[r][c]
-		if target == "." then return true, false end
-		if wantWhite and isBlackPiece(target) then return true, true end
-		if not wantWhite and isWhitePiece(target) then return true, true end
-		return false, false
-	end
-
-	local function addSlide(r, c, dirs)
-		for _, d in ipairs(dirs) do
-			local nr, nc = r + d[1], c + d[2]
-			while nr >= 1 and nr <= 8 and nc >= 1 and nc <= 8 do
-				local ok, cap = canLand(nr, nc)
-				if ok then
-					table.insert(moves, { r1 = r, c1 = c, r2 = nr, c2 = nc, captured = b[nr][nc] })
-				end
-				if not ok or cap then break end
-				nr += d[1]
-				nc += d[2]
+local function tapCastButton()
+	local btn = findCastButton()
+	if btn then
+		pcall(function()
+			if firesignal then
+				firesignal(btn.Activated)
+				firesignal(btn.MouseButton1Click)
 			end
-		end
+		end)
 	end
-
-	for r = 1, 8 do
-		for c = 1, 8 do
-			local p = b[r][c]
-			if p ~= "." and ((wantWhite and isWhitePiece(p)) or (not wantWhite and isBlackPiece(p))) then
-				local up = string.upper(p)
-				if up == "P" then
-					local dir = wantWhite and -1 or 1
-					local startRow = wantWhite and 7 or 2
-					if r + dir >= 1 and r + dir <= 8 and b[r + dir][c] == "." then
-						table.insert(moves, { r1 = r, c1 = c, r2 = r + dir, c2 = c, captured = "." })
-						if r == startRow and b[r + dir * 2][c] == "." then
-							table.insert(moves, { r1 = r, c1 = c, r2 = r + dir * 2, c2 = c, captured = "." })
-						end
-					end
-					for _, dc in ipairs({ -1, 1 }) do
-						local nr, nc = r + dir, c + dc
-						if nr >= 1 and nr <= 8 and nc >= 1 and nc <= 8 then
-							local ok, cap = canLand(nr, nc)
-							if ok and cap then
-								table.insert(moves, { r1 = r, c1 = c, r2 = nr, c2 = nc, captured = b[nr][nc] })
-							end
-						end
-					end
-				elseif up == "N" then
-					for _, d in ipairs({ {-2,-1},{-2,1},{-1,-2},{-1,2},{1,-2},{1,2},{2,-1},{2,1} }) do
-						local ok = canLand(r + d[1], c + d[2])
-						if ok then
-							table.insert(moves, { r1 = r, c1 = c, r2 = r + d[1], c2 = c + d[2], captured = b[r + d[1]][c + d[2]] })
-						end
-					end
-				elseif up == "B" then
-					addSlide(r, c, { {-1,-1},{-1,1},{1,-1},{1,1} })
-				elseif up == "R" then
-					addSlide(r, c, { {-1,0},{1,0},{0,-1},{0,1} })
-				elseif up == "Q" then
-					addSlide(r, c, { {-1,-1},{-1,1},{1,-1},{1,1},{-1,0},{1,0},{0,-1},{0,1} })
-				elseif up == "K" then
-					for dr = -1, 1 do
-						for dc = -1, 1 do
-							if dr ~= 0 or dc ~= 0 then
-								local ok = canLand(r + dr, c + dc)
-								if ok then
-									table.insert(moves, { r1 = r, c1 = c, r2 = r + dr, c2 = c + dc, captured = b[r + dr][c + dc] })
-								end
-							end
-						end
-					end
-				end
-			end
-		end
-	end
-
-	return moves
+	setHoldState(true)
+	task.delay(0.05, function() setHoldState(false) end)
 end
 
-local function makeMove(b, m)
-	local nb = cloneBoard(b)
-	local piece = nb[m.r1][m.c1]
-	nb[m.r1][m.c1] = "."
-	if piece == "P" and m.r2 == 1 then piece = "Q" end
-	if piece == "p" and m.r2 == 8 then piece = "q" end
-	nb[m.r2][m.c2] = piece
-	return nb
+local function lockBlueIntoGreen(greenBar, blueBar)
+	if not greenBar or not blueBar then return end
+	local parent = blueBar.Parent
+	if not parent or not parent:IsA("GuiObject") then return end
+	local pPos, pSize = parent.AbsolutePosition, parent.AbsoluteSize
+	if pSize.X <= 0 or pSize.Y <= 0 then return end
+
+	local gPos, gSize = greenBar.AbsolutePosition, greenBar.AbsoluteSize
+	local gCenterX = gPos.X + gSize.X * 0.5
+	local gCenterY = gPos.Y + gSize.Y * 0.5
+	local isHorizontal = gSize.X >= gSize.Y
+
+	local anchor = blueBar.AnchorPoint
+	local desiredAbsX = gCenterX - (blueBar.AbsoluteSize.X * (0.5 - anchor.X))
+	local desiredAbsY = gCenterY - (blueBar.AbsoluteSize.Y * (0.5 - anchor.Y))
+
+	local curPos = blueBar.Position
+	local targetScaleX = isHorizontal and math.clamp((desiredAbsX - pPos.X) / pSize.X, 0, 1) or curPos.X.Scale
+	local targetScaleY = (not isHorizontal) and math.clamp((desiredAbsY - pPos.Y) / pSize.Y, 0, 1) or curPos.Y.Scale
+
+	local s = math.clamp(HubConfig.FishLockSmoothness, 0.05, 1)
+	blueBar.Position = UDim2.new(curPos.X.Scale + (targetScaleX - curPos.X.Scale) * s, 0, curPos.Y.Scale + (targetScaleY - curPos.Y.Scale) * s, 0)
 end
 
-local function minimax(b, depth, alpha, beta, maximizingWhite)
-	if depth == 0 then return evaluateBoard(b), nil end
-	local side = maximizingWhite and "w" or "b"
-	local moves = generateMovesForSide(b, side)
-	if #moves == 0 then return evaluateBoard(b), nil end
+FishToggle.MouseButton1Click:Connect(function()
+	HubConfig.FishEnabled = not HubConfig.FishEnabled
+	FishToggle.Text = HubConfig.FishEnabled and "Auto Fish: ON" or "Auto Fish: OFF"
+	FishToggle.BackgroundColor3 = HubConfig.FishEnabled and Color3.fromRGB(45, 175, 105) or Color3.fromRGB(185, 60, 105)
+	if not HubConfig.FishEnabled then setHoldState(false) end
+end)
 
-	local bestMove = moves[1]
-	if maximizingWhite then
-		local maxEval = -math.huge
-		for _, m in ipairs(moves) do
-			local eval = minimax(makeMove(b, m), depth - 1, alpha, beta, false)
-			if eval > maxEval then maxEval = eval; bestMove = m end
-			alpha = math.max(alpha, eval)
-			if beta <= alpha then break end
-		end
-		return maxEval, bestMove
+FishModeBtn.MouseButton1Click:Connect(function()
+	if HubConfig.FishMode == 1 then
+		HubConfig.FishMode = 2
+		FishModeBtn.Text = "Mode 2: Cố định xanh vào lá"
+		FishModeBtn.BackgroundColor3 = Color3.fromRGB(120, 75, 200)
 	else
-		local minEval = math.huge
-		for _, m in ipairs(moves) do
-			local eval = minimax(makeMove(b, m), depth - 1, alpha, beta, true)
-			if eval < minEval then minEval = eval; bestMove = m end
-			beta = math.min(beta, eval)
-			if beta <= alpha then break end
-		end
-		return minEval, bestMove
+		HubConfig.FishMode = 1
+		FishModeBtn.Text = "Mode 1: Spam giữ giữa xanh"
+		FishModeBtn.BackgroundColor3 = Color3.fromRGB(48, 95, 175)
 	end
+end)
+
+FishCastBtn.MouseButton1Click:Connect(function()
+	HubConfig.FishAutoCast = not HubConfig.FishAutoCast
+	FishCastBtn.Text = HubConfig.FishAutoCast and "Auto Cast: ON" or "Auto Cast: OFF"
+end)
+
+-- ==================== CHUYỂN TAB ====================
+local function selectTab(name)
+	HubConfig.ActiveTab = name
+	PageAim.Visible = (name == "Aimbot")
+	PageFtap.Visible = (name == "FTAP")
+	PageFish.Visible = (name == "HeavyFish")
+
+	TabAim.BackgroundColor3 = (name == "Aimbot") and Color3.fromRGB(220, 80, 135) or Color3.fromRGB(38, 42, 60)
+	TabFtap.BackgroundColor3 = (name == "FTAP") and Color3.fromRGB(220, 80, 135) or Color3.fromRGB(38, 42, 60)
+	TabFish.BackgroundColor3 = (name == "HeavyFish") and Color3.fromRGB(220, 80, 135) or Color3.fromRGB(38, 42, 60)
 end
 
--- =================== GIAO DIEN LOGO ♟️ & KHUNG CHAT AI ===================
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "NoxassChessAdvisorGui"
-ScreenGui.ResetOnSpawn = false
-ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-ScreenGui.Parent = CoreGui
+TabAim.MouseButton1Click:Connect(function() selectTab("Aimbot") end)
+TabFtap.MouseButton1Click:Connect(function() selectTab("FTAP") end)
+TabFish.MouseButton1Click:Connect(function() selectTab("HeavyFish") end)
+selectTab(HubConfig.ActiveTab)
 
--- Mui ten 2D tren man hinh chi tu o di den o dich
-local Arrow2DLine = Instance.new("Frame")
-Arrow2DLine.Name = "ChessScreenArrowLine"
-Arrow2DLine.BackgroundColor3 = Color3.fromRGB(80, 235, 175)
-Arrow2DLine.BorderSizePixel = 0
-Arrow2DLine.AnchorPoint = Vector2.new(0.5, 0.5)
-Arrow2DLine.Visible = false
-Arrow2DLine.ZIndex = 5
-Arrow2DLine.Parent = ScreenGui
-
-local FromTag2D = Instance.new("TextLabel")
-FromTag2D.Size = UDim2.new(0, 68, 0, 22)
-FromTag2D.BackgroundColor3 = Color3.fromRGB(45, 42, 24)
-FromTag2D.TextColor3 = Color3.fromRGB(255, 220, 95)
-FromTag2D.Font = Enum.Font.GothamBold
-FromTag2D.TextSize = 11
-FromTag2D.Visible = false
-FromTag2D.ZIndex = 6
-FromTag2D.Parent = ScreenGui
-Instance.new("UICorner", FromTag2D).CornerRadius = UDim.new(0, 6)
-
-local ToTag2D = Instance.new("TextLabel")
-ToTag2D.Size = UDim2.new(0, 74, 0, 22)
-ToTag2D.BackgroundColor3 = Color3.fromRGB(22, 52, 38)
-ToTag2D.TextColor3 = Color3.fromRGB(115, 245, 165)
-ToTag2D.Font = Enum.Font.GothamBold
-ToTag2D.TextSize = 11
-ToTag2D.Visible = false
-ToTag2D.ZIndex = 6
-ToTag2D.Parent = ScreenGui
-Instance.new("UICorner", ToTag2D).CornerRadius = UDim.new(0, 6)
-
-local LogoBtn = Instance.new("TextButton")
-LogoBtn.Name = "ChessLogoBtn"
-LogoBtn.Size = UDim2.new(0, CHESS_CONFIG.LogoSize, 0, CHESS_CONFIG.LogoSize)
-LogoBtn.Position = UDim2.new(0, 16, 0.28, 0)
-LogoBtn.BackgroundColor3 = Color3.fromRGB(32, 35, 42)
-LogoBtn.Text = "♟️"
-LogoBtn.TextSize = 24
-LogoBtn.Font = Enum.Font.GothamBold
-LogoBtn.TextColor3 = Color3.fromRGB(240, 244, 248)
-LogoBtn.Parent = ScreenGui
-Instance.new("UICorner", LogoBtn).CornerRadius = UDim.new(0, CHESS_CONFIG.LogoSize / 2)
-
-local ChatFrame = Instance.new("Frame")
-ChatFrame.Name = "ChessAiChatFrame"
-ChatFrame.Size = UDim2.new(0, 295, 0, 285)
-ChatFrame.Position = UDim2.new(0, 72, 0.16, 0)
-ChatFrame.BackgroundColor3 = Color3.fromRGB(24, 26, 30)
-ChatFrame.Visible = State.ChatOpen
-ChatFrame.Active = true
-ChatFrame.Parent = ScreenGui
-Instance.new("UICorner", ChatFrame).CornerRadius = UDim.new(0, 14)
-
-local TopBar = Instance.new("Frame")
-TopBar.Size = UDim2.new(1, 0, 0, 40)
-TopBar.BackgroundColor3 = Color3.fromRGB(34, 37, 42)
-TopBar.BorderSizePixel = 0
-TopBar.Parent = ChatFrame
-Instance.new("UICorner", TopBar).CornerRadius = UDim.new(0, 14)
-
-local TitleLbl = Instance.new("TextLabel")
-TitleLbl.Size = UDim2.new(1, -44, 1, 0)
-TitleLbl.Position = UDim2.new(0, 12, 0, 0)
-TitleLbl.BackgroundTransparency = 1
-TitleLbl.Text = "♟️ Trợ lý AI Cờ Vua"
-TitleLbl.TextColor3 = Color3.fromRGB(238, 241, 245)
-TitleLbl.Font = Enum.Font.GothamBold
-TitleLbl.TextSize = 14
-TitleLbl.TextXAlignment = Enum.TextXAlignment.Left
-TitleLbl.Parent = TopBar
-
-local CloseBtn = Instance.new("TextButton")
-CloseBtn.Size = UDim2.new(0, 26, 0, 26)
-CloseBtn.Position = UDim2.new(1, -33, 0.5, -13)
-CloseBtn.BackgroundColor3 = Color3.fromRGB(48, 52, 60)
-CloseBtn.Text = "✕"
-CloseBtn.TextColor3 = Color3.fromRGB(238, 241, 245)
-CloseBtn.Font = Enum.Font.GothamBold
-CloseBtn.TextSize = 12
-CloseBtn.Parent = TopBar
-Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 8)
-
-do
-	local dragging, dragInput, dragStart, startPos
-	TopBar.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			dragInput = input
-			dragStart = input.Position
-			startPos = ChatFrame.Position
-		end
-	end)
-	UserInputService.InputChanged:Connect(function(input)
-		if input == dragInput and dragging then
-			local delta = input.Position - dragStart
-			ChatFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-		end
-	end)
-	UserInputService.InputEnded:Connect(function(input)
-		if input == dragInput then dragging = false; dragInput = nil end
-	end)
-end
-
-local ControlBar = Instance.new("Frame")
-ControlBar.Size = UDim2.new(1, -16, 0, 30)
-ControlBar.Position = UDim2.new(0, 8, 0, 46)
-ControlBar.BackgroundTransparency = 1
-ControlBar.Parent = ChatFrame
-
-local SideBtn = Instance.new("TextButton")
-SideBtn.Size = UDim2.new(0.32, 0, 1, 0)
-SideBtn.BackgroundColor3 = Color3.fromRGB(46, 50, 56)
-SideBtn.Text = "Trắng ♔"
-SideBtn.TextColor3 = Color3.fromRGB(238, 241, 245)
-SideBtn.Font = Enum.Font.GothamSemibold
-SideBtn.TextSize = 11
-SideBtn.Parent = ControlBar
-Instance.new("UICorner", SideBtn).CornerRadius = UDim.new(0, 8)
-
-local AutoBtn = Instance.new("TextButton")
-AutoBtn.Size = UDim2.new(0.33, 0, 1, 0)
-AutoBtn.Position = UDim2.new(0.335, 0, 0, 0)
-AutoBtn.BackgroundColor3 = Color3.fromRGB(46, 50, 56)
-AutoBtn.Text = "Tự soi: OFF"
-AutoBtn.TextColor3 = Color3.fromRGB(165, 170, 178)
-AutoBtn.Font = Enum.Font.GothamSemibold
-AutoBtn.TextSize = 11
-AutoBtn.Parent = ControlBar
-Instance.new("UICorner", AutoBtn).CornerRadius = UDim.new(0, 8)
-
-local ArrowToggleBtn = Instance.new("TextButton")
-ArrowToggleBtn.Size = UDim2.new(0.32, 0, 1, 0)
-ArrowToggleBtn.Position = UDim2.new(0.68, 0, 0, 0)
-ArrowToggleBtn.BackgroundColor3 = Color3.fromRGB(45, 95, 75)
-ArrowToggleBtn.Text = "Mũi tên: ON"
-ArrowToggleBtn.TextColor3 = Color3.fromRGB(165, 235, 195)
-ArrowToggleBtn.Font = Enum.Font.GothamSemibold
-ArrowToggleBtn.TextSize = 11
-ArrowToggleBtn.Parent = ControlBar
-Instance.new("UICorner", ArrowToggleBtn).CornerRadius = UDim.new(0, 8)
-
-local ChatScroll = Instance.new("ScrollingFrame")
-ChatScroll.Size = UDim2.new(1, -16, 1, -126)
-ChatScroll.Position = UDim2.new(0, 8, 0, 82)
-ChatScroll.BackgroundColor3 = Color3.fromRGB(30, 33, 39)
-ChatScroll.BorderSizePixel = 0
-ChatScroll.ScrollBarThickness = 4
-ChatScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-ChatScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-ChatScroll.Parent = ChatFrame
-Instance.new("UICorner", ChatScroll).CornerRadius = UDim.new(0, 10)
-
-local ChatLayout = Instance.new("UIListLayout")
-ChatLayout.Padding = UDim.new(0, 6)
-ChatLayout.SortOrder = Enum.SortOrder.LayoutOrder
-ChatLayout.Parent = ChatScroll
-
-local ChatPad = Instance.new("UIPadding")
-ChatPad.PaddingTop = UDim.new(0, 8)
-ChatPad.PaddingBottom = UDim.new(0, 8)
-ChatPad.PaddingLeft = UDim.new(0, 8)
-ChatPad.PaddingRight = UDim.new(0, 8)
-ChatPad.Parent = ChatScroll
-
-local msgOrder = 0
-local function pushChatMessage(sender, text, accentColor)
-	msgOrder += 1
-	local bubble = Instance.new("Frame")
-	bubble.LayoutOrder = msgOrder
-	bubble.Size = UDim2.new(1, -4, 0, 0)
-	bubble.AutomaticSize = Enum.AutomaticSize.Y
-	bubble.BackgroundColor3 = Color3.fromRGB(40, 44, 52)
-	bubble.Parent = ChatScroll
-	Instance.new("UICorner", bubble).CornerRadius = UDim.new(0, 8)
-
-	local pad = Instance.new("UIPadding")
-	pad.PaddingTop = UDim.new(0, 6)
-	pad.PaddingBottom = UDim.new(0, 6)
-	pad.PaddingLeft = UDim.new(0, 8)
-	pad.PaddingRight = UDim.new(0, 8)
-	pad.Parent = bubble
-
-	local lbl = Instance.new("TextLabel")
-	lbl.Size = UDim2.new(1, 0, 0, 0)
-	lbl.AutomaticSize = Enum.AutomaticSize.Y
-	lbl.BackgroundTransparency = 1
-	lbl.TextWrapped = true
-	lbl.RichText = true
-	lbl.Text = "<b>" .. sender .. ":</b> " .. text
-	lbl.TextColor3 = accentColor or Color3.fromRGB(238, 241, 245)
-	lbl.Font = Enum.Font.Gotham
-	lbl.TextSize = 12
-	lbl.TextXAlignment = Enum.TextXAlignment.Left
-	lbl.Parent = bubble
-
-	task.defer(function()
-		ChatScroll.CanvasPosition = Vector2.new(0, ChatScroll.AbsoluteCanvasSize.Y)
-	end)
-end
-
-local ScanBtn = Instance.new("TextButton")
-ScanBtn.Size = UDim2.new(1, -16, 0, 34)
-ScanBtn.Position = UDim2.new(0, 8, 1, -40)
-ScanBtn.BackgroundColor3 = Color3.fromRGB(65, 120, 175)
-ScanBtn.Text = "🔍 Soi bàn cờ & Chỉ mũi tên nước đi"
-ScanBtn.TextColor3 = Color3.fromRGB(245, 248, 252)
-ScanBtn.Font = Enum.Font.GothamBold
-ScanBtn.TextSize = 13
-ScanBtn.Parent = ChatFrame
-Instance.new("UICorner", ScanBtn).CornerRadius = UDim.new(0, 10)
-
-local function analyzeAndReply(isAuto)
-	local board, err, bounds = scanNearestChessBoard()
-	if not board then
-		if not isAuto then
-			pushChatMessage("AI Cờ Vua", err, Color3.fromRGB(255, 190, 140))
-		end
-		return
-	end
-
-	State.BoardBounds = bounds
-
-	local hashParts = { State.MySide }
-	for r = 1, 8 do
-		table.insert(hashParts, table.concat(board[r], ""))
-	end
-	local boardHash = table.concat(hashParts, "|")
-	if isAuto and boardHash == State.LastBoardHash then
-		return
-	end
-	State.LastBoardHash = boardHash
-
-	local evalScore, bestMove = minimax(board, CHESS_CONFIG.SearchDepth, -math.huge, math.huge, State.MySide == "w")
-	if not bestMove then
-		pushChatMessage("AI Cờ Vua", "Không tìm được nước đi hợp lệ (kiểm tra lại phe Trắng/Đen nhé!).", Color3.fromRGB(255, 190, 140))
-		return
-	end
-
-	State.LastMove = bestMove
-	updateMoveArrow3D(bestMove, bounds)
-
-	local movingPiece = board[bestMove.r1][bestMove.c1]
-	local fromSq = coordToAlgebraic(bestMove.r1, bestMove.c1)
-	local toSq = coordToAlgebraic(bestMove.r2, bestMove.c2)
-	local pieceName = PIECE_VN_NAME[movingPiece] or "Quân"
-
-	local reason = "kiểm soát thế trận tốt hơn."
-	if bestMove.captured ~= "." then
-		reason = "ăn <b>" .. (PIECE_VN_NAME[bestMove.captured] or "địch") .. "</b>!"
-	elseif (bestMove.r2 == 4 or bestMove.r2 == 5) and (bestMove.c2 == 4 or bestMove.c2 == 5) then
-		reason = "chiếm ô trung tâm."
-	end
-
-	pushChatMessage(
-		"AI Cờ Vua",
-		string.format("Mũi tên chỉ: <b>%s</b> từ <b>%s → %s</b> để %s (%+d)", pieceName, fromSq, toSq, reason, evalScore),
-		Color3.fromRGB(165, 235, 195)
-	)
-end
+-- ==================== VÒNG LẶP CHÍNH ====================
+local lastDt = os.clock()
+local lastFtapTick = 0
 
 RunService.RenderStepped:Connect(function()
-	if not State.ShowArrow or not State.LastMove or not State.BoardBounds then
-		Arrow2DLine.Visible = false
-		FromTag2D.Visible = false
-		ToTag2D.Visible = false
-		return
+	local now = os.clock()
+	local dt = math.clamp(now - lastDt, 0.001, 0.1)
+	lastDt = now
+	Camera = Workspace.CurrentCamera
+
+	-- Aimbot
+	if FovCircle and Camera then
+		FovCircle.Visible = HubConfig.AimEnabled
+		FovCircle.Radius = HubConfig.AimFOV
+		FovCircle.Position = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
 	end
-
-	local cam = Workspace.CurrentCamera
-	local pFrom = cellToWorldPos(State.LastMove.r1, State.LastMove.c1, State.BoardBounds)
-	local pTo = cellToWorldPos(State.LastMove.r2, State.LastMove.c2, State.BoardBounds)
-	if not cam or not pFrom or not pTo then return end
-
-	local sFrom, onScreenFrom = cam:WorldToViewportPoint(pFrom)
-	local sTo, onScreenTo = cam:WorldToViewportPoint(pTo)
-	if not onScreenFrom or not onScreenTo or sFrom.Z <= 0 or sTo.Z <= 0 then
-		Arrow2DLine.Visible = false
-		FromTag2D.Visible = false
-		ToTag2D.Visible = false
-		return
-	end
-
-	local v1 = Vector2.new(sFrom.X, sFrom.Y)
-	local v2 = Vector2.new(sTo.X, sTo.Y)
-	local diff = v2 - v1
-	local len = diff.Magnitude
-
-	Arrow2DLine.Visible = true
-	Arrow2DLine.Size = UDim2.new(0, math.max(len, 4), 0, 4)
-	Arrow2DLine.Position = UDim2.new(0, (v1.X + v2.X) * 0.5, 0, (v1.Y + v2.Y) * 0.5)
-	Arrow2DLine.Rotation = math.deg(math.atan2(diff.Y, diff.X))
-
-	FromTag2D.Visible = true
-	FromTag2D.Text = "Từ " .. coordToAlgebraic(State.LastMove.r1, State.LastMove.c1)
-	FromTag2D.Position = UDim2.new(0, v1.X - 34, 0, v1.Y - 26)
-
-	ToTag2D.Visible = true
-	ToTag2D.Text = "→ " .. coordToAlgebraic(State.LastMove.r2, State.LastMove.c2)
-	ToTag2D.Position = UDim2.new(0, v2.X - 37, 0, v2.Y - 26)
-end)
-
-SideBtn.MouseButton1Click:Connect(function()
-	if State.MySide == "w" then
-		State.MySide = "b"
-		SideBtn.Text = "Đen ♚"
-	else
-		State.MySide = "w"
-		SideBtn.Text = "Trắng ♔"
-	end
-	State.LastBoardHash = ""
-	pushChatMessage("Hệ thống", "Đã đổi sang phe " .. (State.MySide == "w" and "Trắng ♔" or "Đen ♚"))
-end)
-
-AutoBtn.MouseButton1Click:Connect(function()
-	State.AutoSuggest = not State.AutoSuggest
-	AutoBtn.Text = State.AutoSuggest and "Tự soi: ON" or "Tự soi: OFF"
-	AutoBtn.TextColor3 = State.AutoSuggest and Color3.fromRGB(165, 235, 195) or Color3.fromRGB(165, 170, 178)
-end)
-
-ArrowToggleBtn.MouseButton1Click:Connect(function()
-	State.ShowArrow = not State.ShowArrow
-	ArrowToggleBtn.Text = State.ShowArrow and "Mũi tên: ON" or "Mũi tên: OFF"
-	ArrowToggleBtn.BackgroundColor3 = State.ShowArrow and Color3.fromRGB(45, 95, 75) or Color3.fromRGB(46, 50, 56)
-	if State.ShowArrow then
-		updateMoveArrow3D(State.LastMove, State.BoardBounds)
-	else
-		clearArrowVisuals()
-	end
-end)
-
-ScanBtn.MouseButton1Click:Connect(function() analyzeAndReply(false) end)
-LogoBtn.MouseButton1Click:Connect(function()
-	State.ChatOpen = not State.ChatOpen
-	ChatFrame.Visible = State.ChatOpen
-end)
-CloseBtn.MouseButton1Click:Connect(function()
-	State.ChatOpen = false
-	ChatFrame.Visible = false
-end)
-
-task.spawn(function()
-	while ScreenGui.Parent do
-		task.wait(CHESS_CONFIG.AutoSuggestInterval)
-		if State.AutoSuggest and State.ChatOpen then
-			analyzeAndReply(true)
+	if HubConfig.AimEnabled and Camera then
+		local target = getClosestTarget()
+		if target then
+			local curCF = Camera.CFrame
+			local goalCF = CFrame.lookAt(curCF.Position, target.Position)
+			Camera.CFrame = curCF:Lerp(goalCF, math.clamp(HubConfig.AimSmooth, 0.02, 1))
 		end
 	end
-end)
 
-pushChatMessage("AI Cờ Vua", "Bấm <b>🔍 Soi bàn cờ & Chỉ mũi tên nước đi</b> để hiện mũi tên chỉ con nào đi tới đâu nha~")
+	-- FTAP
+	if HubConfig.FtapAutoGrab and (now - lastFtapTick) >= 0.35 then
+		lastFtapTick = now
+		flingNearbyParts()
+	end
+
+	-- Heavy Fish
+	if HubConfig.FishEnabled then
+		local greenBar, blueBar, container = findFishingBars()
+		if not greenBar or not blueBar then
+			if isHolding then setHoldState(false) end
+			if HubConfig.FishAutoCast and (now - lastCastTick) > 1.4 then
+				lastCastTick = now
+				tapCastButton()
+			end
+		elseif HubConfig.FishMode == 2 then
+			lockBlueIntoGreen(greenBar, blueBar)
+			if (now - lastSpamTick) >= (HubConfig.FishSpamInterval * 2.5) then
+				lastSpamTick = now
+				setHoldState(true)
+				task.delay(0.03, function()
+					if HubConfig.FishEnabled and HubConfig.FishMode == 2 then setHoldState(false) end
+				end)
+			end
+		else
+			local gPos, gSize = greenBar.AbsolutePosition, greenBar.AbsoluteSize
+			local bPos, bSize = blueBar.AbsolutePosition, blueBar.AbsoluteSize
+			local horizontal = gSize.X >= gSize.Y
+			local gCenter = horizontal and (gPos.X + gSize.X * 0.5) or (gPos.Y + gSize.Y * 0.5)
+			local bCenter = horizontal and (bPos.X + bSize.X * 0.5) or (bPos.Y + bSize.Y * 0.5)
+			local span = math.max(1, horizontal and (container and container.AbsoluteSize.X or gSize.X * 3) or (container and container.AbsoluteSize.Y or gSize.Y * 3))
+
+			local errorNorm = (gCenter - bCenter) / span
+			local derivative = (errorNorm - prevError) / dt
+			prevError = errorNorm
+			local command = (errorNorm * HubConfig.FishKp) + (derivative * HubConfig.FishKd)
+
+			if math.abs(errorNorm) <= HubConfig.FishDeadzone and math.abs(derivative) < 0.15 then
+				if (now - lastSpamTick) >= HubConfig.FishSpamInterval then
+					lastSpamTick = now
+					setHoldState(not isHolding)
+				end
+			elseif command > 0.02 then
+				setHoldState(true)
+				if (now - lastSpamTick) >= (HubConfig.FishSpamInterval * 0.6) then
+					lastSpamTick = now
+					task.delay(0.035, function()
+						if HubConfig.FishEnabled and HubConfig.FishMode == 1 then setHoldState(false) end
+					end)
+				end
+			else
+				setHoldState(false)
+			end
+		end
+	elseif isHolding then
+		setHoldState(false)
+	end
+end)
