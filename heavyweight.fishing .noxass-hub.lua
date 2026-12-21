@@ -1,33 +1,115 @@
--- Heavyweight Fishing - Auto Fish Helper (Mode 1: Spam/PD Keep Center | Mode 2: Lock In Green)
+
+-- Noxass Hub (3 Scripts + Triangle Launchers + Full Close + Lag/Move/Toggle Fix)
 -- Dán thay toàn bộ script cũ (không rút gọn)
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
-local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
+local Workspace = game:GetService("Workspace")
 local GuiService = game:GetService("GuiService")
+local VirtualInputManager = pcall(function() return game:GetService("VirtualInputManager") end) and game:GetService("VirtualInputManager") or nil
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+local Camera = Workspace.CurrentCamera
 
--- ==================== CẤU HÌNH ====================
-local Config = {
-	Mode = 1, -- 1: Spam/PD giữ giữa vùng xanh lá | 2: Cố định thanh xanh dương ở vùng xanh lá
-	Enabled = false,
-	AutoCast = true,
-	SpamInterval = 0.045, -- Giây giữa các nhịp spam/hold
-	Deadzone = 0.03, -- Sai số cho phép quanh tâm (0.0 -> 1.0)
-	Kp = 1.6,
-	Kd = 0.35,
-	LockSmoothness = 1.0, -- 1.0 = khóa cứng ngay tâm
-	DebugLog = false,
+-- ==================== CẤU HÌNH CHUNG ====================
+local HubConfig = {
+	MenuOpen = true,
+	ActiveScript = nil, -- nil | "Aimbot" | "FTAP" | "HeavyFish"
+
+	-- Aimbot
+	AimEnabled = false,
+	AimSmooth = 0.22,
+	AimFOV = 160,
+	AimPart = "Head",
+	TeamCheck = true,
+
+	-- FTAP (Fling Things and People)
+	FtapAutoGrab = false,
+	FtapAuraRadius = 22,
+	FtapPower = 180,
+
+	-- Heavy Fish (giữ nguyên logic từ bản trước + tối ưu cache & chống kẹt)
+	FishMode = 1, -- 1: Spam/PD giữ giữa xanh | 2: Cố định xanh vào lá
+	FishEnabled = false,
+	FishAutoCast = true,
+	FishSpamInterval = 0.055,
+	FishDeadzone = 0.03,
+	FishKp = 1.6,
+	FishKd = 0.35,
+	FishLockSmoothness = 1.0,
 }
 
--- ==================== TÌM UI TỰ ĐỘNG ====================
-local function isDescendantOfIgnored(obj)
+-- Dọn UI cũ nếu re-execute
+for _, name in ipairs({ "NoxassHubGui", "NoxassMiniGui", "GeminiFishHub" }) do
+	local old = PlayerGui:FindFirstChild(name)
+	if old then old:Destroy() end
+end
+
+-- ==================== LOGIC DÙNG CHUNG ====================
+local FovCircle = Drawing and Drawing.new("Circle") or nil
+if FovCircle then
+	FovCircle.Thickness = 1.5
+	FovCircle.NumSides = 48
+	FovCircle.Filled = false
+	FovCircle.Color = Color3.fromRGB(255, 170, 220)
+	FovCircle.Visible = false
+end
+
+local function getClosestTarget()
+	Camera = Workspace.CurrentCamera
+	if not Camera then return nil end
+	local center = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
+	local bestPart, bestDist = nil, HubConfig.AimFOV
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			if HubConfig.TeamCheck and plr.Team and LocalPlayer.Team and plr.Team == LocalPlayer.Team then
+				continue
+			end
+			local char = plr.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local part = char and (char:FindFirstChild(HubConfig.AimPart) or char:FindFirstChild("HumanoidRootPart"))
+			if hum and hum.Health > 0 and part then
+				local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
+				if onScreen and pos.Z > 0 then
+					local d = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+					if d < bestDist then
+						bestDist = d
+						bestPart = part
+					end
+				end
+			end
+		end
+	end
+	return bestPart
+end
+
+local function flingNearbyParts()
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("BasePart") and not obj.Anchored and not obj:IsDescendantOf(char) then
+			local dist = (obj.Position - root.Position).Magnitude
+			if dist <= HubConfig.FtapAuraRadius then
+				local dir = (obj.Position - root.Position).Unit
+				pcall(function()
+					if obj.ReceiveAge == 0 or not obj:IsDescendantOf(Players) then
+						obj.AssemblyLinearVelocity = dir * HubConfig.FtapPower + Vector3.new(0, HubConfig.FtapPower * 0.45, 0)
+					end
+				end)
+			end
+		end
+	end
+end
+
+local function isIgnoredGui(obj)
 	local cur = obj
 	while cur do
-		if cur.Name == "GeminiFishHub" then
+		if cur.Name == "NoxassHubGui" or cur.Name == "NoxassMiniGui" or cur.Name == "GeminiFishHub" then
 			return true
 		end
 		cur = cur.Parent
@@ -36,9 +118,7 @@ local function isDescendantOfIgnored(obj)
 end
 
 local function colorDist(c1, c2)
-	local dr = c1.R - c2.R
-	local dg = c1.G - c2.G
-	local db = c1.B - c2.B
+	local dr, dg, db = c1.R - c2.R, c1.G - c2.G, c1.B - c2.B
 	return math.sqrt(dr * dr + dg * dg + db * db)
 end
 
@@ -50,30 +130,50 @@ local function looksBlue(c)
 	return (c.B > 0.55 and c.B > c.R * 1.35) or colorDist(c, Color3.fromRGB(40, 170, 255)) < 0.32
 end
 
-local function findCastButton()
+-- Cache UI để không quét GetDescendants mỗi frame (chống lag + không khóa di chuyển)
+local cachedCastBtn = nil
+local cachedGreenBar = nil
+local cachedBlueBar = nil
+local cachedContainer = nil
+local lastScanTick = 0
+
+local function findCastButton(force)
+	if not force and cachedCastBtn and cachedCastBtn.Parent and cachedCastBtn.Visible then
+		return cachedCastBtn
+	end
 	for _, gui in ipairs(PlayerGui:GetDescendants()) do
-		if not isDescendantOfIgnored(gui) and (gui:IsA("TextButton") or gui:IsA("ImageButton")) and gui.Visible then
+		if not isIgnoredGui(gui) and (gui:IsA("TextButton") or gui:IsA("ImageButton")) and gui.Visible then
 			local n = string.lower(gui.Name)
 			if string.find(n, "cast") or string.find(n, "fish") or string.find(n, "cau") or string.find(n, "reel") then
+				cachedCastBtn = gui
 				return gui
 			end
 			if gui:IsA("TextButton") then
 				local t = string.lower(gui.Text or "")
 				if string.find(t, "câu cá") or string.find(t, "cast") or string.find(t, "fish") then
+					cachedCastBtn = gui
 					return gui
 				end
 			end
 		end
 	end
+	cachedCastBtn = nil
 	return nil
 end
 
-local function findFishingBars()
+local function findFishingBars(now, force)
+	if not force and (now - lastScanTick) < 0.35 then
+		if cachedGreenBar and cachedBlueBar and cachedGreenBar.Parent and cachedBlueBar.Parent and cachedGreenBar.Visible and cachedBlueBar.Visible then
+			return cachedGreenBar, cachedBlueBar, cachedContainer
+		end
+	end
+	lastScanTick = now
+
 	local greenBar, blueBar, container = nil, nil, nil
 	local bestGreenArea, bestBlueArea = 0, math.huge
 
 	for _, gui in ipairs(PlayerGui:GetDescendants()) do
-		if not isDescendantOfIgnored(gui) and gui:IsA("GuiObject") and gui.Visible then
+		if not isIgnoredGui(gui) and gui:IsA("GuiObject") and gui.Visible then
 			local size = gui.AbsoluteSize
 			local area = size.X * size.Y
 			if area > 20 then
@@ -93,29 +193,10 @@ local function findFishingBars()
 					if area > bestGreenArea then
 						bestGreenArea = area
 						greenBar = gui
-						if gui.Parent and gui.Parent:IsA("GuiObject") then
-							container = gui.Parent
-						end
+						if gui.Parent and gui.Parent:IsA("GuiObject") then container = gui.Parent end
 					end
-				elseif isBlue then
-					if size.X > 0 and size.Y > 0 and area < bestBlueArea then
-						bestBlueArea = area
-						blueBar = gui
-					end
-				end
-			end
-		end
-	end
-
-	-- Fallback theo tên phổ biến nếu màu bị gradient
-	if not greenBar or not blueBar then
-		for _, gui in ipairs(PlayerGui:GetDescendants()) do
-			if not isDescendantOfIgnored(gui) and gui:IsA("GuiObject") and gui.Visible then
-				local n = string.lower(gui.Name)
-				if not greenBar and (string.find(n, "green") or string.find(n, "hitbox") or string.find(n, "area")) then
-					greenBar = gui
-				end
-				if not blueBar and (string.find(n, "blue") or string.find(n, "indicator") or string.find(n, "bobber")) then
+				elseif isBlue and size.X > 0 and size.Y > 0 and area < bestBlueArea then
+					bestBlueArea = area
 					blueBar = gui
 				end
 			end
@@ -125,47 +206,70 @@ local function findFishingBars()
 	if container == nil and greenBar and greenBar.Parent and greenBar.Parent:IsA("GuiObject") then
 		container = greenBar.Parent
 	end
-
+	cachedGreenBar, cachedBlueBar, cachedContainer = greenBar, blueBar, container
 	return greenBar, blueBar, container
 end
 
--- ==================== ĐIỀU KHIỂN NÚT CÂU ====================
 local isHolding = false
 local lastSpamTick = 0
 local lastCastTick = 0
+local prevError = 0
+local holdToken = 0
 
 local function setHoldState(state)
 	if state == isHolding then return end
 	isHolding = state
-
-	local btn = findCastButton()
+	local btn = findCastButton(false)
 	if btn then
 		pcall(function()
-			for _, conn in ipairs(getconnections and getconnections(state and btn.MouseButton1Down or btn.MouseButton1Up) or {}) do
-				conn:Fire()
+			if state then
+				if firesignal then firesignal(btn.MouseButton1Down) end
+			else
+				if firesignal then firesignal(btn.MouseButton1Up) end
 			end
 		end)
-		if state then
-			pcall(function() firesignal(btn.MouseButton1Down) end)
-		else
-			pcall(function() firesignal(btn.MouseButton1Up) end)
-		end
 	end
-
-	if VirtualInputManager then
-		local pos = Vector2.new(800, 420)
-		if btn then
-			local inset = GuiService:GetGuiInset()
-			pos = btn.AbsolutePosition + (btn.AbsoluteSize * 0.5) + inset
-		end
-		pcall(function()
-			VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, state, game, 1)
-		end)
+	if VirtualInputManager and btn then
+		local pos = btn.AbsolutePosition + (btn.AbsoluteSize * 0.5) + GuiService:GetGuiInset()
+		pcall(function() VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, state, game, 1) end)
 	end
 end
 
+local function resetFishState()
+	holdToken += 1
+	prevError = 0
+	lastSpamTick = 0
+	lastCastTick = 0
+	lastScanTick = 0
+	cachedCastBtn = nil
+	cachedGreenBar = nil
+	cachedBlueBar = nil
+	cachedContainer = nil
+	if isHolding then
+		isHolding = false
+		local btn = findCastButton(true)
+		if btn then
+			pcall(function() if firesignal then firesignal(btn.MouseButton1Up) end end)
+		end
+		if VirtualInputManager and btn then
+			local pos = btn.AbsolutePosition + (btn.AbsoluteSize * 0.5) + GuiService:GetGuiInset()
+			pcall(function() VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1) end)
+		end
+	end
+end
+
+local function scheduleRelease(delaySec, modeCheck)
+	holdToken += 1
+	local token = holdToken
+	task.delay(delaySec, function()
+		if token == holdToken and HubConfig.FishEnabled and (not modeCheck or HubConfig.FishMode == modeCheck) then
+			setHoldState(false)
+		end
+	end)
+end
+
 local function tapCastButton()
-	local btn = findCastButton()
+	local btn = findCastButton(true)
 	if btn then
 		pcall(function()
 			if firesignal then
@@ -175,217 +279,368 @@ local function tapCastButton()
 		end)
 	end
 	setHoldState(true)
-	task.delay(0.05, function()
-		setHoldState(false)
-	end)
+	scheduleRelease(0.05, nil)
 end
 
--- ==================== CỐ ĐỊNH THANH XANH DƯƠNG ====================
-local function lockBlueIntoGreen(greenBar, blueBar, container)
+local function lockBlueIntoGreen(greenBar, blueBar)
 	if not greenBar or not blueBar then return end
-
-	local gPos = greenBar.AbsolutePosition
-	local gSize = greenBar.AbsoluteSize
-	local gCenterX = gPos.X + gSize.X * 0.5
-	local gCenterY = gPos.Y + gSize.Y * 0.5
-
-	local isHorizontal = gSize.X >= gSize.Y
 	local parent = blueBar.Parent
 	if not parent or not parent:IsA("GuiObject") then return end
-
-	local pPos = parent.AbsolutePosition
-	local pSize = parent.AbsoluteSize
+	local pPos, pSize = parent.AbsolutePosition, parent.AbsoluteSize
 	if pSize.X <= 0 or pSize.Y <= 0 then return end
+
+	local gPos, gSize = greenBar.AbsolutePosition, greenBar.AbsoluteSize
+	local gCenterX = gPos.X + gSize.X * 0.5
+	local gCenterY = gPos.Y + gSize.Y * 0.5
+	local isHorizontal = gSize.X >= gSize.Y
 
 	local anchor = blueBar.AnchorPoint
 	local desiredAbsX = gCenterX - (blueBar.AbsoluteSize.X * (0.5 - anchor.X))
 	local desiredAbsY = gCenterY - (blueBar.AbsoluteSize.Y * (0.5 - anchor.Y))
 
 	local curPos = blueBar.Position
-	local targetScaleX = isHorizontal and ((desiredAbsX - pPos.X) / pSize.X) or curPos.X.Scale
-	local targetScaleY = (not isHorizontal) and ((desiredAbsY - pPos.Y) / pSize.Y) or curPos.Y.Scale
+	local targetScaleX = isHorizontal and math.clamp((desiredAbsX - pPos.X) / pSize.X, 0, 1) or curPos.X.Scale
+	local targetScaleY = (not isHorizontal) and math.clamp((desiredAbsY - pPos.Y) / pSize.Y, 0, 1) or curPos.Y.Scale
 
-	targetScaleX = math.clamp(targetScaleX, 0, 1)
-	targetScaleY = math.clamp(targetScaleY, 0, 1)
-
-	local s = math.clamp(Config.LockSmoothness, 0.05, 1)
-	local newScaleX = curPos.X.Scale + (targetScaleX - curPos.X.Scale) * s
-	local newScaleY = curPos.Y.Scale + (targetScaleY - curPos.Y.Scale) * s
-
-	blueBar.Position = UDim2.new(newScaleX, 0, newScaleY, 0)
+	local s = math.clamp(HubConfig.FishLockSmoothness, 0.05, 1)
+	blueBar.Position = UDim2.new(curPos.X.Scale + (targetScaleX - curPos.X.Scale) * s, 0, curPos.Y.Scale + (targetScaleY - curPos.Y.Scale) * s, 0)
 end
 
--- ==================== VÒNG LẶP CHÍNH ====================
-local prevError = 0
-local lastDtTime = os.clock()
+-- ==================== MENU TỔNG (3 SCRIPT + TAM GIÁC ▶ + TẮT HẲN) ====================
+local HubGui = Instance.new("ScreenGui")
+HubGui.Name = "NoxassHubGui"
+HubGui.ResetOnSpawn = false
+HubGui.Parent = PlayerGui
 
-RunService.RenderStepped:Connect(function()
-	if not Config.Enabled then
-		if isHolding then setHoldState(false) end
-		return
-	end
-
-	local now = os.clock()
-	local dt = math.clamp(now - lastDtTime, 0.001, 0.1)
-	lastDtTime = now
-
-	local greenBar, blueBar, container = findFishingBars()
-
-	-- Không thấy thanh minigame -> tự quăng câu nếu bật AutoCast
-	if not greenBar or not blueBar then
-		if isHolding then setHoldState(false) end
-		if Config.AutoCast and (now - lastCastTick) > 1.4 then
-			lastCastTick = now
-			tapCastButton()
-		end
-		return
-	end
-
-	if Config.Mode == 2 then
-		-- CHẾ ĐỘ 2: Cố định thanh xanh dương luôn ở giữa vùng xanh lá
-		lockBlueIntoGreen(greenBar, blueBar, container)
-		-- Vẫn giữ nhịp nhẹ để game nhận tương tác nếu cần
-		if (now - lastSpamTick) >= (Config.SpamInterval * 2.5) then
-			lastSpamTick = now
-			setHoldState(true)
-			task.delay(0.03, function()
-				if Config.Enabled and Config.Mode == 2 then
-					setHoldState(false)
-				end
-			end)
-		end
-	else
-		-- CHẾ ĐỘ 1: Spam nút câu giữ thanh xanh dương luôn ở giữa vùng xanh lá
-		local gPos = greenBar.AbsolutePosition
-		local gSize = greenBar.AbsoluteSize
-		local bPos = blueBar.AbsolutePosition
-		local bSize = blueBar.AbsoluteSize
-
-		local horizontal = gSize.X >= gSize.Y
-		local gCenter = horizontal and (gPos.X + gSize.X * 0.5) or (gPos.Y + gSize.Y * 0.5)
-		local bCenter = horizontal and (bPos.X + bSize.X * 0.5) or (bPos.Y + bSize.Y * 0.5)
-		local span = math.max(1, horizontal and (container and container.AbsoluteSize.X or gSize.X * 3) or (container and container.AbsoluteSize.Y or gSize.Y * 3))
-
-		-- Dương nghĩa là xanh dương đang ở trước/dưới tâm -> cần đẩy lên (hold/spam)
-		local errorNorm = (gCenter - bCenter) / span
-		local derivative = (errorNorm - prevError) / dt
-		prevError = errorNorm
-
-		local command = (errorNorm * Config.Kp) + (derivative * Config.Kd)
-
-		if math.abs(errorNorm) <= Config.Deadzone and math.abs(derivative) < 0.15 then
-			-- Đang ở đúng giữa vùng xanh lá: spam nhịp đều giữ cân bằng
-			if (now - lastSpamTick) >= Config.SpamInterval then
-				lastSpamTick = now
-				setHoldState(not isHolding)
-			end
-		elseif command > 0.02 then
-			-- Cần kéo xanh dương về tâm: spam/hold nhanh hơn
-			setHoldState(true)
-			if (now - lastSpamTick) >= (Config.SpamInterval * 0.6) then
-				lastSpamTick = now
-				task.delay(0.035, function()
-					if Config.Enabled and Config.Mode == 1 then
-						setHoldState(false)
-					end
-				end)
-			end
-		else
-			-- Đang vượt quá tâm: thả nút để rơi về giữa
-			setHoldState(false)
-		end
-	end
-end)
-
--- ==================== GIAO DIỆN MOBILE NHỎ GỌN ====================
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "GeminiFishHub"
-ScreenGui.ResetOnSpawn = false
-ScreenGui.Parent = PlayerGui
-
-local MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 230, 0, 148)
-MainFrame.Position = UDim2.new(0, 16, 0.35, 0)
-MainFrame.BackgroundColor3 = Color3.fromRGB(24, 26, 36)
-MainFrame.BorderSizePixel = 0
-MainFrame.Active = true
-MainFrame.Draggable = true
-MainFrame.Parent = ScreenGui
-
-local Corner = Instance.new("UICorner")
-Corner.CornerRadius = UDim.new(0, 12)
-Corner.Parent = MainFrame
+local HubFrame = Instance.new("Frame")
+HubFrame.Size = UDim2.new(0, 275, 0, 200)
+HubFrame.Position = UDim2.new(0, 16, 0.28, 0)
+HubFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 32)
+HubFrame.BorderSizePixel = 0
+HubFrame.Active = true
+HubFrame.Draggable = true
+HubFrame.Parent = HubGui
+Instance.new("UICorner", HubFrame).CornerRadius = UDim.new(0, 12)
 
 local Title = Instance.new("TextLabel")
-Title.Size = UDim2.new(1, -16, 0, 30)
-Title.Position = UDim2.new(0, 8, 0, 4)
+Title.Size = UDim2.new(1, -54, 0, 34)
+Title.Position = UDim2.new(0, 12, 0, 4)
 Title.BackgroundTransparency = 1
-Title.Text = "🎀 Gemini Auto Fish"
-Title.TextColor3 = Color3.fromRGB(255, 210, 235)
+Title.Text = "🎀 Noxass Hub"
+Title.TextColor3 = Color3.fromRGB(255, 205, 235)
 Title.Font = Enum.Font.GothamBold
-Title.TextSize = 14
+Title.TextSize = 15
 Title.TextXAlignment = Enum.TextXAlignment.Left
-Title.Parent = MainFrame
+Title.Parent = HubFrame
 
-local ToggleBtn = Instance.new("TextButton")
-ToggleBtn.Size = UDim2.new(1, -16, 0, 34)
-ToggleBtn.Position = UDim2.new(0, 8, 0, 38)
-ToggleBtn.BackgroundColor3 = Color3.fromRGB(200, 65, 110)
-ToggleBtn.Text = "OFF (Bật Auto)"
-ToggleBtn.TextColor3 = Color3.new(1, 1, 1)
-ToggleBtn.Font = Enum.Font.GothamBold
-ToggleBtn.TextSize = 13
-ToggleBtn.Parent = MainFrame
-Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 8)
+local CloseMenuBtn = Instance.new("TextButton")
+CloseMenuBtn.Size = UDim2.new(0, 32, 0, 30)
+CloseMenuBtn.Position = UDim2.new(1, -40, 0, 6)
+CloseMenuBtn.BackgroundColor3 = Color3.fromRGB(190, 55, 95)
+CloseMenuBtn.Text = "✕"
+CloseMenuBtn.TextColor3 = Color3.new(1, 1, 1)
+CloseMenuBtn.Font = Enum.Font.GothamBold
+CloseMenuBtn.TextSize = 14
+CloseMenuBtn.Parent = HubFrame
+Instance.new("UICorner", CloseMenuBtn).CornerRadius = UDim.new(0, 8)
 
-local ModeBtn = Instance.new("TextButton")
-ModeBtn.Size = UDim2.new(1, -16, 0, 34)
-ModeBtn.Position = UDim2.new(0, 8, 0, 78)
-ModeBtn.BackgroundColor3 = Color3.fromRGB(48, 95, 175)
-ModeBtn.Text = "Mode 1: Spam giữ giữa xanh"
-ModeBtn.TextColor3 = Color3.new(1, 1, 1)
-ModeBtn.Font = Enum.Font.GothamBold
-ModeBtn.TextSize = 12
-ModeBtn.Parent = MainFrame
-Instance.new("UICorner", ModeBtn).CornerRadius = UDim.new(0, 8)
+-- UI mini riêng của script đang bật (chỉ hiện sau khi bấm ▶)
+local MiniGui = Instance.new("ScreenGui")
+MiniGui.Name = "NoxassMiniGui"
+MiniGui.ResetOnSpawn = false
+MiniGui.Enabled = false
+MiniGui.Parent = PlayerGui
 
-local CastBtn = Instance.new("TextButton")
-CastBtn.Size = UDim2.new(1, -16, 0, 24)
-CastBtn.Position = UDim2.new(0, 8, 0, 118)
-CastBtn.BackgroundColor3 = Color3.fromRGB(42, 46, 62)
-CastBtn.Text = "Auto Cast: ON"
-CastBtn.TextColor3 = Color3.fromRGB(160, 255, 190)
-CastBtn.Font = Enum.Font.GothamMedium
-CastBtn.TextSize = 11
-CastBtn.Parent = MainFrame
-Instance.new("UICorner", CastBtn).CornerRadius = UDim.new(0, 6)
+local MiniFrame = Instance.new("Frame")
+MiniFrame.Size = UDim2.new(0, 250, 0, 134)
+MiniFrame.Position = UDim2.new(0, 16, 0.34, 0)
+MiniFrame.BackgroundColor3 = Color3.fromRGB(22, 24, 36)
+MiniFrame.BorderSizePixel = 0
+MiniFrame.Active = true
+MiniFrame.Draggable = true
+MiniFrame.Parent = MiniGui
+Instance.new("UICorner", MiniFrame).CornerRadius = UDim.new(0, 12)
 
-ToggleBtn.MouseButton1Click:Connect(function()
-	Config.Enabled = not Config.Enabled
-	if Config.Enabled then
-		ToggleBtn.Text = "ON (Đang chạy)"
-		ToggleBtn.BackgroundColor3 = Color3.fromRGB(45, 175, 105)
-	else
-		ToggleBtn.Text = "OFF (Bật Auto)"
-		ToggleBtn.BackgroundColor3 = Color3.fromRGB(200, 65, 110)
+local MiniTitle = Instance.new("TextLabel")
+MiniTitle.Size = UDim2.new(1, -106, 0, 28)
+MiniTitle.Position = UDim2.new(0, 10, 0, 4)
+MiniTitle.BackgroundTransparency = 1
+MiniTitle.Text = "Script"
+MiniTitle.TextColor3 = Color3.fromRGB(255, 210, 235)
+MiniTitle.Font = Enum.Font.GothamBold
+MiniTitle.TextSize = 13
+MiniTitle.TextXAlignment = Enum.TextXAlignment.Left
+MiniTitle.Parent = MiniFrame
+
+-- Nút mở lại Menu tổng (đặc biệt tiện cho Heavy Fish)
+local MiniMenuBtn = Instance.new("TextButton")
+MiniMenuBtn.Size = UDim2.new(0, 62, 0, 24)
+MiniMenuBtn.Position = UDim2.new(1, -98, 0, 6)
+MiniMenuBtn.BackgroundColor3 = Color3.fromRGB(115, 75, 195)
+MiniMenuBtn.Text = "☰ Menu"
+MiniMenuBtn.TextColor3 = Color3.new(1, 1, 1)
+MiniMenuBtn.Font = Enum.Font.GothamBold
+MiniMenuBtn.TextSize = 11
+MiniMenuBtn.Parent = MiniFrame
+Instance.new("UICorner", MiniMenuBtn).CornerRadius = UDim.new(0, 6)
+
+local MiniCloseBtn = Instance.new("TextButton")
+MiniCloseBtn.Size = UDim2.new(0, 26, 0, 24)
+MiniCloseBtn.Position = UDim2.new(1, -32, 0, 6)
+MiniCloseBtn.BackgroundColor3 = Color3.fromRGB(190, 55, 95)
+MiniCloseBtn.Text = "✕"
+MiniCloseBtn.TextColor3 = Color3.new(1, 1, 1)
+MiniCloseBtn.Font = Enum.Font.GothamBold
+MiniCloseBtn.TextSize = 12
+MiniCloseBtn.Parent = MiniFrame
+Instance.new("UICorner", MiniCloseBtn).CornerRadius = UDim.new(0, 6)
+
+local MiniAction1 = Instance.new("TextButton")
+MiniAction1.Size = UDim2.new(1, -20, 0, 34)
+MiniAction1.Position = UDim2.new(0, 10, 0, 38)
+MiniAction1.BackgroundColor3 = Color3.fromRGB(45, 175, 105)
+MiniAction1.Text = "Toggle"
+MiniAction1.TextColor3 = Color3.new(1, 1, 1)
+MiniAction1.Font = Enum.Font.GothamBold
+MiniAction1.TextSize = 12
+MiniAction1.Parent = MiniFrame
+Instance.new("UICorner", MiniAction1).CornerRadius = UDim.new(0, 8)
+
+local MiniAction2 = Instance.new("TextButton")
+MiniAction2.Size = UDim2.new(1, -20, 0, 30)
+MiniAction2.Position = UDim2.new(0, 10, 0, 78)
+MiniAction2.BackgroundColor3 = Color3.fromRGB(55, 85, 165)
+MiniAction2.Text = "Option"
+MiniAction2.TextColor3 = Color3.new(1, 1, 1)
+MiniAction2.Font = Enum.Font.GothamBold
+MiniAction2.TextSize = 11
+MiniAction2.Parent = MiniFrame
+Instance.new("UICorner", MiniAction2).CornerRadius = UDim.new(0, 8)
+
+local function refreshMiniUI()
+	local s = HubConfig.ActiveScript
+	if not s then
+		MiniGui.Enabled = false
+		return
+	end
+	MiniGui.Enabled = true
+
+	if s == "Aimbot" then
+		MiniTitle.Text = "🎯 Aimbot"
+		MiniAction1.Text = HubConfig.AimEnabled and "Aimbot: ON" or "Aimbot: OFF"
+		MiniAction1.BackgroundColor3 = HubConfig.AimEnabled and Color3.fromRGB(45, 175, 105) or Color3.fromRGB(185, 60, 105)
+		MiniAction2.Text = HubConfig.TeamCheck and "Team Check: ON" or "Team Check: OFF"
+		MiniAction2.BackgroundColor3 = Color3.fromRGB(55, 85, 165)
+	elseif s == "FTAP" then
+		MiniTitle.Text = "💥 FTAP"
+		MiniAction1.Text = HubConfig.FtapAutoGrab and "Auto Fling: ON" or "Auto Fling: OFF"
+		MiniAction1.BackgroundColor3 = HubConfig.FtapAutoGrab and Color3.fromRGB(45, 175, 105) or Color3.fromRGB(185, 60, 105)
+		MiniAction2.Text = "Xung kích 1 lần (Aura)"
+		MiniAction2.BackgroundColor3 = Color3.fromRGB(60, 110, 195)
+	elseif s == "HeavyFish" then
+		MiniTitle.Text = "🎣 Heavy Fish"
+		MiniAction1.Text = HubConfig.FishEnabled and "Auto Fish: ON" or "Auto Fish: OFF"
+		MiniAction1.BackgroundColor3 = HubConfig.FishEnabled and Color3.fromRGB(45, 175, 105) or Color3.fromRGB(185, 60, 105)
+		MiniAction2.Text = (HubConfig.FishMode == 1) and "Mode 1: Spam giữ xanh" or "Mode 2: Cố định xanh"
+		MiniAction2.BackgroundColor3 = (HubConfig.FishMode == 1) and Color3.fromRGB(48, 95, 175) or Color3.fromRGB(120, 75, 200)
+	end
+end
+
+local function launchScriptFromMenu(scriptKey)
+	HubConfig.AimEnabled = false
+	HubConfig.FtapAutoGrab = false
+	HubConfig.FishEnabled = false
+	resetFishState()
+	if FovCircle then FovCircle.Visible = false end
+
+	HubConfig.ActiveScript = scriptKey
+	if scriptKey == "Aimbot" then
+		HubConfig.AimEnabled = true
+	elseif scriptKey == "FTAP" then
+		HubConfig.FtapAutoGrab = true
+	elseif scriptKey == "HeavyFish" then
+		HubConfig.FishEnabled = true
+	end
+
+	HubConfig.MenuOpen = false
+	HubGui.Enabled = false
+	refreshMiniUI()
+end
+
+local function makeScriptRow(labelText, yPos, scriptKey)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -24, 0, 40)
+	row.Position = UDim2.new(0, 12, 0, yPos)
+	row.BackgroundColor3 = Color3.fromRGB(32, 36, 52)
+	row.BorderSizePixel = 0
+	row.Parent = HubFrame
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 9)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -54, 1, 0)
+	lbl.Position = UDim2.new(0, 12, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText
+	lbl.TextColor3 = Color3.new(1, 1, 1)
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 13
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = row
+
+	local triBtn = Instance.new("TextButton")
+	triBtn.Size = UDim2.new(0, 38, 0, 30)
+	triBtn.Position = UDim2.new(1, -44, 0.5, -15)
+	triBtn.BackgroundColor3 = Color3.fromRGB(225, 80, 135)
+	triBtn.Text = "▶"
+	triBtn.TextColor3 = Color3.new(1, 1, 1)
+	triBtn.Font = Enum.Font.GothamBold
+	triBtn.TextSize = 14
+	triBtn.Parent = row
+	Instance.new("UICorner", triBtn).CornerRadius = UDim.new(0, 7)
+
+	triBtn.MouseButton1Click:Connect(function()
+		launchScriptFromMenu(scriptKey)
+	end)
+end
+
+makeScriptRow("🎯 Aimbot Script", 48, "Aimbot")
+makeScriptRow("💥 FTAP Script", 96, "FTAP")
+makeScriptRow("🎣 Heavy Fish Script", 144, "HeavyFish")
+
+-- Mở lại Menu tổng từ Mini UI (ẩn Mini UI để gọn)
+MiniMenuBtn.MouseButton1Click:Connect(function()
+	resetFishState()
+	HubConfig.MenuOpen = true
+	HubGui.Enabled = true
+	MiniGui.Enabled = false
+end)
+
+-- Tắt menu tổng = tắt hẳn (không mở lại)
+CloseMenuBtn.MouseButton1Click:Connect(function()
+	HubConfig.MenuOpen = false
+	HubConfig.ActiveScript = nil
+	HubConfig.AimEnabled = false
+	HubConfig.FtapAutoGrab = false
+	HubConfig.FishEnabled = false
+	resetFishState()
+	if FovCircle then FovCircle.Visible = false end
+	HubGui:Destroy()
+	MiniGui:Destroy()
+end)
+
+-- Tắt mini UI của script đang chạy
+MiniCloseBtn.MouseButton1Click:Connect(function()
+	HubConfig.ActiveScript = nil
+	HubConfig.AimEnabled = false
+	HubConfig.FtapAutoGrab = false
+	HubConfig.FishEnabled = false
+	resetFishState()
+	if FovCircle then FovCircle.Visible = false end
+	MiniGui.Enabled = false
+end)
+
+MiniAction1.MouseButton1Click:Connect(function()
+	local s = HubConfig.ActiveScript
+	if s == "Aimbot" then
+		HubConfig.AimEnabled = not HubConfig.AimEnabled
+	elseif s == "FTAP" then
+		HubConfig.FtapAutoGrab = not HubConfig.FtapAutoGrab
+	elseif s == "HeavyFish" then
+		HubConfig.FishEnabled = not HubConfig.FishEnabled
+		resetFishState()
+	end
+	refreshMiniUI()
+end)
+
+MiniAction2.MouseButton1Click:Connect(function()
+	local s = HubConfig.ActiveScript
+	if s == "Aimbot" then
+		HubConfig.TeamCheck = not HubConfig.TeamCheck
+	elseif s == "FTAP" then
+		flingNearbyParts()
+	elseif s == "HeavyFish" then
+		HubConfig.FishMode = (HubConfig.FishMode == 1) and 2 or 1
+		resetFishState()
+	end
+	refreshMiniUI()
+end)
+
+-- ==================== VÒNG LẶP CHÍNH ====================
+local lastDt = os.clock()
+local lastFtapTick = 0
+
+RunService.RenderStepped:Connect(function()
+	local now = os.clock()
+	local dt = math.clamp(now - lastDt, 0.001, 0.1)
+	lastDt = now
+	Camera = Workspace.CurrentCamera
+
+	-- Aimbot
+	if FovCircle and Camera then
+		FovCircle.Visible = HubConfig.AimEnabled
+		FovCircle.Radius = HubConfig.AimFOV
+		FovCircle.Position = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
+	end
+	if HubConfig.AimEnabled and Camera then
+		local target = getClosestTarget()
+		if target then
+			local curCF = Camera.CFrame
+			local goalCF = CFrame.lookAt(curCF.Position, target.Position)
+			Camera.CFrame = curCF:Lerp(goalCF, math.clamp(HubConfig.AimSmooth, 0.02, 1))
+		end
+	end
+
+	-- FTAP
+	if HubConfig.FtapAutoGrab and (now - lastFtapTick) >= 0.35 then
+		lastFtapTick = now
+		flingNearbyParts()
+	end
+
+	-- Heavy Fish
+	if HubConfig.FishEnabled then
+		local greenBar, blueBar, container = findFishingBars(now, false)
+		if not greenBar or not blueBar then
+			if isHolding then setHoldState(false) end
+			if HubConfig.FishAutoCast and (now - lastCastTick) > 1.6 then
+				lastCastTick = now
+				tapCastButton()
+			end
+		elseif HubConfig.FishMode == 2 then
+			lockBlueIntoGreen(greenBar, blueBar)
+			if (now - lastSpamTick) >= (HubConfig.FishSpamInterval * 2.5) then
+				lastSpamTick = now
+				setHoldState(true)
+				scheduleRelease(0.03, 2)
+			end
+		else
+			local gPos, gSize = greenBar.AbsolutePosition, greenBar.AbsoluteSize
+			local bPos, bSize = blueBar.AbsolutePosition, blueBar.AbsoluteSize
+			local horizontal = gSize.X >= gSize.Y
+			local gCenter = horizontal and (gPos.X + gSize.X * 0.5) or (gPos.Y + gSize.Y * 0.5)
+			local bCenter = horizontal and (bPos.X + bSize.X * 0.5) or (bPos.Y + bSize.Y * 0.5)
+			local span = math.max(1, horizontal and (container and container.AbsoluteSize.X or gSize.X * 3) or (container and container.AbsoluteSize.Y or gSize.Y * 3))
+
+			local errorNorm = (gCenter - bCenter) / span
+			local derivative = (errorNorm - prevError) / dt
+			prevError = errorNorm
+			local command = (errorNorm * HubConfig.FishKp) + (derivative * HubConfig.FishKd)
+
+			if math.abs(errorNorm) <= HubConfig.FishDeadzone and math.abs(derivative) < 0.15 then
+				if (now - lastSpamTick) >= HubConfig.FishSpamInterval then
+					lastSpamTick = now
+					setHoldState(not isHolding)
+				end
+			elseif command > 0.02 then
+				setHoldState(true)
+				if (now - lastSpamTick) >= (HubConfig.FishSpamInterval * 0.6) then
+					lastSpamTick = now
+					scheduleRelease(0.035, 1)
+				end
+			else
+				setHoldState(false)
+			end
+		end
+	elseif isHolding then
 		setHoldState(false)
 	end
-end)
-
-ModeBtn.MouseButton1Click:Connect(function()
-	if Config.Mode == 1 then
-		Config.Mode = 2
-		ModeBtn.Text = "Mode 2: Cố định xanh vào lá"
-		ModeBtn.BackgroundColor3 = Color3.fromRGB(120, 75, 200)
-	else
-		Config.Mode = 1
-		ModeBtn.Text = "Mode 1: Spam giữ giữa xanh"
-		ModeBtn.BackgroundColor3 = Color3.fromRGB(48, 95, 175)
-	end
-end)
-
-CastBtn.MouseButton1Click:Connect(function()
-	Config.AutoCast = not Config.AutoCast
-	CastBtn.Text = Config.AutoCast and "Auto Cast: ON" or "Auto Cast: OFF"
-	CastBtn.TextColor3 = Config.AutoCast and Color3.fromRGB(160, 255, 190) or Color3.fromRGB(220, 150, 150)
 end)
