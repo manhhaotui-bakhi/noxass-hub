@@ -1,4 +1,4 @@
--- Noxass Hub (Multi-Tab: Aimbot | FTAP | Heavy Fish)
+-- Noxass Hub (3 Scripts + Triangle Launchers + Full Close)
 -- Dán thay toàn bộ script cũ (không rút gọn)
 
 local Players = game:GetService("Players")
@@ -14,7 +14,8 @@ local Camera = Workspace.CurrentCamera
 
 -- ==================== CẤU HÌNH CHUNG ====================
 local HubConfig = {
-	ActiveTab = "HeavyFish", -- "Aimbot" | "FTAP" | "HeavyFish"
+	MenuOpen = true,
+	ActiveScript = nil, -- nil | "Aimbot" | "FTAP" | "HeavyFish"
 
 	-- Aimbot
 	AimEnabled = false,
@@ -39,93 +40,13 @@ local HubConfig = {
 	FishLockSmoothness = 1.0,
 }
 
--- ==================== UI HUB (MOBILE) ====================
-local oldGui = PlayerGui:FindFirstChild("NoxassHubGui")
-if oldGui then oldGui:Destroy() end
-
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "NoxassHubGui"
-ScreenGui.ResetOnSpawn = false
-ScreenGui.Parent = PlayerGui
-
-local Main = Instance.new("Frame")
-Main.Size = UDim2.new(0, 290, 0, 235)
-Main.Position = UDim2.new(0, 14, 0.24, 0)
-Main.BackgroundColor3 = Color3.fromRGB(20, 22, 32)
-Main.BorderSizePixel = 0
-Main.Active = true
-Main.Draggable = true
-Main.Parent = ScreenGui
-Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 12)
-
-local Header = Instance.new("TextLabel")
-Header.Size = UDim2.new(1, -16, 0, 28)
-Header.Position = UDim2.new(0, 8, 0, 4)
-Header.BackgroundTransparency = 1
-Header.Text = "🎀 Noxass Hub"
-Header.TextColor3 = Color3.fromRGB(255, 205, 235)
-Header.Font = Enum.Font.GothamBold
-Header.TextSize = 15
-Header.TextXAlignment = Enum.TextXAlignment.Left
-Header.Parent = Main
-
-local TabBar = Instance.new("Frame")
-TabBar.Size = UDim2.new(1, -16, 0, 30)
-TabBar.Position = UDim2.new(0, 8, 0, 34)
-TabBar.BackgroundTransparency = 1
-TabBar.Parent = Main
-
-local function makeTabBtn(text, xScale, order)
-	local b = Instance.new("TextButton")
-	b.Size = UDim2.new(0.32, 0, 1, 0)
-	b.Position = UDim2.new(xScale, 0, 0, 0)
-	b.BackgroundColor3 = Color3.fromRGB(38, 42, 60)
-	b.Text = text
-	b.TextColor3 = Color3.new(1, 1, 1)
-	b.Font = Enum.Font.GothamBold
-	b.TextSize = 12
-	b.Parent = TabBar
-	Instance.new("UICorner", b).CornerRadius = UDim.new(0, 7)
-	return b
+-- Dọn UI cũ nếu re-execute
+for _, name in ipairs({ "NoxassHubGui", "NoxassMiniGui", "GeminiFishHub" }) do
+	local old = PlayerGui:FindFirstChild(name)
+	if old then old:Destroy() end
 end
 
-local TabAim = makeTabBtn("Aimbot", 0, 1)
-local TabFtap = makeTabBtn("FTAP", 0.34, 2)
-local TabFish = makeTabBtn("Heavy Fish", 0.68, 3)
-
-local function makePage()
-	local p = Instance.new("Frame")
-	p.Size = UDim2.new(1, -16, 1, -76)
-	p.Position = UDim2.new(0, 8, 0, 70)
-	p.BackgroundTransparency = 1
-	p.Visible = false
-	p.Parent = Main
-	return p
-end
-
-local PageAim = makePage()
-local PageFtap = makePage()
-local PageFish = makePage()
-
-local function makeToggle(parent, y, label, onColor, offColor)
-	local btn = Instance.new("TextButton")
-	btn.Size = UDim2.new(1, 0, 0, 34)
-	btn.Position = UDim2.new(0, 0, 0, y)
-	btn.BackgroundColor3 = offColor or Color3.fromRGB(185, 60, 105)
-	btn.Text = label
-	btn.TextColor3 = Color3.new(1, 1, 1)
-	btn.Font = Enum.Font.GothamBold
-	btn.TextSize = 12
-	btn.Parent = parent
-	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
-	return btn
-end
-
--- ==================== MODULE 1: AIMBOT ====================
-local AimToggle = makeToggle(PageAim, 0, "Aimbot: OFF")
-local AimTeamBtn = makeToggle(PageAim, 42, "Team Check: ON", Color3.fromRGB(45, 155, 110), Color3.fromRGB(70, 75, 95))
-AimTeamBtn.BackgroundColor3 = Color3.fromRGB(45, 155, 110)
-
+-- ==================== LOGIC DÙNG CHUNG ====================
 local FovCircle = Drawing and Drawing.new("Circle") or nil
 if FovCircle then
 	FovCircle.Thickness = 1.5
@@ -164,22 +85,6 @@ local function getClosestTarget()
 	return bestPart
 end
 
-AimToggle.MouseButton1Click:Connect(function()
-	HubConfig.AimEnabled = not HubConfig.AimEnabled
-	AimToggle.Text = HubConfig.AimEnabled and "Aimbot: ON" or "Aimbot: OFF"
-	AimToggle.BackgroundColor3 = HubConfig.AimEnabled and Color3.fromRGB(45, 175, 105) or Color3.fromRGB(185, 60, 105)
-end)
-
-AimTeamBtn.MouseButton1Click:Connect(function()
-	HubConfig.TeamCheck = not HubConfig.TeamCheck
-	AimTeamBtn.Text = HubConfig.TeamCheck and "Team Check: ON" or "Team Check: OFF"
-	AimTeamBtn.BackgroundColor3 = HubConfig.TeamCheck and Color3.fromRGB(45, 155, 110) or Color3.fromRGB(70, 75, 95)
-end)
-
--- ==================== MODULE 2: FTAP ====================
-local FtapGrabBtn = makeToggle(PageFtap, 0, "FTAP Auto Grab: OFF")
-local FtapFlingBtn = makeToggle(PageFtap, 42, "FTAP Impulse Aura (1x)", Color3.fromRGB(60, 110, 195), Color3.fromRGB(60, 110, 195))
-
 local function flingNearbyParts()
 	local char = LocalPlayer.Character
 	local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -200,25 +105,10 @@ local function flingNearbyParts()
 	end
 end
 
-FtapGrabBtn.MouseButton1Click:Connect(function()
-	HubConfig.FtapAutoGrab = not HubConfig.FtapAutoGrab
-	FtapGrabBtn.Text = HubConfig.FtapAutoGrab and "FTAP Auto Grab: ON" or "FTAP Auto Grab: OFF"
-	FtapGrabBtn.BackgroundColor3 = HubConfig.FtapAutoGrab and Color3.fromRGB(45, 175, 105) or Color3.fromRGB(185, 60, 105)
-end)
-
-FtapFlingBtn.MouseButton1Click:Connect(function()
-	flingNearbyParts()
-end)
-
--- ==================== MODULE 3: HEAVY FISH ====================
-local FishToggle = makeToggle(PageFish, 0, "Auto Fish: OFF")
-local FishModeBtn = makeToggle(PageFish, 42, "Mode 1: Spam giữ giữa xanh", Color3.fromRGB(48, 95, 175), Color3.fromRGB(48, 95, 175))
-local FishCastBtn = makeToggle(PageFish, 84, "Auto Cast: ON", Color3.fromRGB(42, 70, 62), Color3.fromRGB(70, 46, 52))
-
 local function isIgnoredGui(obj)
 	local cur = obj
 	while cur do
-		if cur.Name == "NoxassHubGui" or cur.Name == "GeminiFishHub" then
+		if cur.Name == "NoxassHubGui" or cur.Name == "NoxassMiniGui" or cur.Name == "GeminiFishHub" then
 			return true
 		end
 		cur = cur.Parent
@@ -362,46 +252,246 @@ local function lockBlueIntoGreen(greenBar, blueBar)
 	blueBar.Position = UDim2.new(curPos.X.Scale + (targetScaleX - curPos.X.Scale) * s, 0, curPos.Y.Scale + (targetScaleY - curPos.Y.Scale) * s, 0)
 end
 
-FishToggle.MouseButton1Click:Connect(function()
-	HubConfig.FishEnabled = not HubConfig.FishEnabled
-	FishToggle.Text = HubConfig.FishEnabled and "Auto Fish: ON" or "Auto Fish: OFF"
-	FishToggle.BackgroundColor3 = HubConfig.FishEnabled and Color3.fromRGB(45, 175, 105) or Color3.fromRGB(185, 60, 105)
-	if not HubConfig.FishEnabled then setHoldState(false) end
-end)
+-- ==================== MENU TỔNG (3 SCRIPT + TAM GIÁC ▶ + TẮT HẲN) ====================
+local HubGui = Instance.new("ScreenGui")
+HubGui.Name = "NoxassHubGui"
+HubGui.ResetOnSpawn = false
+HubGui.Parent = PlayerGui
 
-FishModeBtn.MouseButton1Click:Connect(function()
-	if HubConfig.FishMode == 1 then
-		HubConfig.FishMode = 2
-		FishModeBtn.Text = "Mode 2: Cố định xanh vào lá"
-		FishModeBtn.BackgroundColor3 = Color3.fromRGB(120, 75, 200)
-	else
-		HubConfig.FishMode = 1
-		FishModeBtn.Text = "Mode 1: Spam giữ giữa xanh"
-		FishModeBtn.BackgroundColor3 = Color3.fromRGB(48, 95, 175)
+local HubFrame = Instance.new("Frame")
+HubFrame.Size = UDim2.new(0, 275, 0, 200)
+HubFrame.Position = UDim2.new(0, 16, 0.28, 0)
+HubFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 32)
+HubFrame.BorderSizePixel = 0
+HubFrame.Active = true
+HubFrame.Draggable = true
+HubFrame.Parent = HubGui
+Instance.new("UICorner", HubFrame).CornerRadius = UDim.new(0, 12)
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -54, 0, 34)
+Title.Position = UDim2.new(0, 12, 0, 4)
+Title.BackgroundTransparency = 1
+Title.Text = "🎀 Noxass Hub"
+Title.TextColor3 = Color3.fromRGB(255, 205, 235)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 15
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = HubFrame
+
+local CloseMenuBtn = Instance.new("TextButton")
+CloseMenuBtn.Size = UDim2.new(0, 32, 0, 30)
+CloseMenuBtn.Position = UDim2.new(1, -40, 0, 6)
+CloseMenuBtn.BackgroundColor3 = Color3.fromRGB(190, 55, 95)
+CloseMenuBtn.Text = "✕"
+CloseMenuBtn.TextColor3 = Color3.new(1, 1, 1)
+CloseMenuBtn.Font = Enum.Font.GothamBold
+CloseMenuBtn.TextSize = 14
+CloseMenuBtn.Parent = HubFrame
+Instance.new("UICorner", CloseMenuBtn).CornerRadius = UDim.new(0, 8)
+
+-- UI mini riêng của script đang bật (chỉ hiện sau khi bấm ▶)
+local MiniGui = Instance.new("ScreenGui")
+MiniGui.Name = "NoxassMiniGui"
+MiniGui.ResetOnSpawn = false
+MiniGui.Enabled = false
+MiniGui.Parent = PlayerGui
+
+local MiniFrame = Instance.new("Frame")
+MiniFrame.Size = UDim2.new(0, 235, 0, 126)
+MiniFrame.Position = UDim2.new(0, 16, 0.34, 0)
+MiniFrame.BackgroundColor3 = Color3.fromRGB(22, 24, 36)
+MiniFrame.BorderSizePixel = 0
+MiniFrame.Active = true
+MiniFrame.Draggable = true
+MiniFrame.Parent = MiniGui
+Instance.new("UICorner", MiniFrame).CornerRadius = UDim.new(0, 12)
+
+local MiniTitle = Instance.new("TextLabel")
+MiniTitle.Size = UDim2.new(1, -44, 0, 28)
+MiniTitle.Position = UDim2.new(0, 10, 0, 4)
+MiniTitle.BackgroundTransparency = 1
+MiniTitle.Text = "Script"
+MiniTitle.TextColor3 = Color3.fromRGB(255, 210, 235)
+MiniTitle.Font = Enum.Font.GothamBold
+MiniTitle.TextSize = 13
+MiniTitle.TextXAlignment = Enum.TextXAlignment.Left
+MiniTitle.Parent = MiniFrame
+
+local MiniCloseBtn = Instance.new("TextButton")
+MiniCloseBtn.Size = UDim2.new(0, 26, 0, 24)
+MiniCloseBtn.Position = UDim2.new(1, -34, 0, 6)
+MiniCloseBtn.BackgroundColor3 = Color3.fromRGB(190, 55, 95)
+MiniCloseBtn.Text = "✕"
+MiniCloseBtn.TextColor3 = Color3.new(1, 1, 1)
+MiniCloseBtn.Font = Enum.Font.GothamBold
+MiniCloseBtn.TextSize = 12
+MiniCloseBtn.Parent = MiniFrame
+Instance.new("UICorner", MiniCloseBtn).CornerRadius = UDim.new(0, 6)
+
+local MiniAction1 = Instance.new("TextButton")
+MiniAction1.Size = UDim2.new(1, -20, 0, 34)
+MiniAction1.Position = UDim2.new(0, 10, 0, 38)
+MiniAction1.BackgroundColor3 = Color3.fromRGB(45, 175, 105)
+MiniAction1.Text = "Toggle"
+MiniAction1.TextColor3 = Color3.new(1, 1, 1)
+MiniAction1.Font = Enum.Font.GothamBold
+MiniAction1.TextSize = 12
+MiniAction1.Parent = MiniFrame
+Instance.new("UICorner", MiniAction1).CornerRadius = UDim.new(0, 8)
+
+local MiniAction2 = Instance.new("TextButton")
+MiniAction2.Size = UDim2.new(1, -20, 0, 30)
+MiniAction2.Position = UDim2.new(0, 10, 0, 78)
+MiniAction2.BackgroundColor3 = Color3.fromRGB(55, 85, 165)
+MiniAction2.Text = "Option"
+MiniAction2.TextColor3 = Color3.new(1, 1, 1)
+MiniAction2.Font = Enum.Font.GothamBold
+MiniAction2.TextSize = 11
+MiniAction2.Parent = MiniFrame
+Instance.new("UICorner", MiniAction2).CornerRadius = UDim.new(0, 8)
+
+local function refreshMiniUI()
+	local s = HubConfig.ActiveScript
+	if not s then
+		MiniGui.Enabled = false
+		return
 	end
-end)
+	MiniGui.Enabled = true
 
-FishCastBtn.MouseButton1Click:Connect(function()
-	HubConfig.FishAutoCast = not HubConfig.FishAutoCast
-	FishCastBtn.Text = HubConfig.FishAutoCast and "Auto Cast: ON" or "Auto Cast: OFF"
-end)
-
--- ==================== CHUYỂN TAB ====================
-local function selectTab(name)
-	HubConfig.ActiveTab = name
-	PageAim.Visible = (name == "Aimbot")
-	PageFtap.Visible = (name == "FTAP")
-	PageFish.Visible = (name == "HeavyFish")
-
-	TabAim.BackgroundColor3 = (name == "Aimbot") and Color3.fromRGB(220, 80, 135) or Color3.fromRGB(38, 42, 60)
-	TabFtap.BackgroundColor3 = (name == "FTAP") and Color3.fromRGB(220, 80, 135) or Color3.fromRGB(38, 42, 60)
-	TabFish.BackgroundColor3 = (name == "HeavyFish") and Color3.fromRGB(220, 80, 135) or Color3.fromRGB(38, 42, 60)
+	if s == "Aimbot" then
+		MiniTitle.Text = "🎯 Aimbot"
+		MiniAction1.Text = HubConfig.AimEnabled and "Aimbot: ON" or "Aimbot: OFF"
+		MiniAction1.BackgroundColor3 = HubConfig.AimEnabled and Color3.fromRGB(45, 175, 105) or Color3.fromRGB(185, 60, 105)
+		MiniAction2.Text = HubConfig.TeamCheck and "Team Check: ON" or "Team Check: OFF"
+		MiniAction2.BackgroundColor3 = Color3.fromRGB(55, 85, 165)
+	elseif s == "FTAP" then
+		MiniTitle.Text = "💥 FTAP"
+		MiniAction1.Text = HubConfig.FtapAutoGrab and "Auto Fling: ON" or "Auto Fling: OFF"
+		MiniAction1.BackgroundColor3 = HubConfig.FtapAutoGrab and Color3.fromRGB(45, 175, 105) or Color3.fromRGB(185, 60, 105)
+		MiniAction2.Text = "Xung kích 1 lần (Aura)"
+		MiniAction2.BackgroundColor3 = Color3.fromRGB(60, 110, 195)
+	elseif s == "HeavyFish" then
+		MiniTitle.Text = "🎣 Heavy Fish"
+		MiniAction1.Text = HubConfig.FishEnabled and "Auto Fish: ON" or "Auto Fish: OFF"
+		MiniAction1.BackgroundColor3 = HubConfig.FishEnabled and Color3.fromRGB(45, 175, 105) or Color3.fromRGB(185, 60, 105)
+		MiniAction2.Text = (HubConfig.FishMode == 1) and "Mode 1: Spam giữ xanh" or "Mode 2: Cố định xanh"
+		MiniAction2.BackgroundColor3 = (HubConfig.FishMode == 1) and Color3.fromRGB(48, 95, 175) or Color3.fromRGB(120, 75, 200)
+	end
 end
 
-TabAim.MouseButton1Click:Connect(function() selectTab("Aimbot") end)
-TabFtap.MouseButton1Click:Connect(function() selectTab("FTAP") end)
-TabFish.MouseButton1Click:Connect(function() selectTab("HeavyFish") end)
-selectTab(HubConfig.ActiveTab)
+local function launchScriptFromMenu(scriptKey)
+	-- Tắt hết trước khi bật script được chọn
+	HubConfig.AimEnabled = false
+	HubConfig.FtapAutoGrab = false
+	HubConfig.FishEnabled = false
+	setHoldState(false)
+	if FovCircle then FovCircle.Visible = false end
+
+	HubConfig.ActiveScript = scriptKey
+	if scriptKey == "Aimbot" then
+		HubConfig.AimEnabled = true
+	elseif scriptKey == "FTAP" then
+		HubConfig.FtapAutoGrab = true
+	elseif scriptKey == "HeavyFish" then
+		HubConfig.FishEnabled = true
+	end
+
+	-- Tắt hẳn menu tổng
+	HubConfig.MenuOpen = false
+	HubGui.Enabled = false
+	refreshMiniUI()
+end
+
+-- Tạo 3 dòng script + nút tam giác ▶ bên phải
+local function makeScriptRow(labelText, yPos, scriptKey)
+	local row = Instance.new("Frame")
+	row.Size = UDim2.new(1, -24, 0, 40)
+	row.Position = UDim2.new(0, 12, 0, yPos)
+	row.BackgroundColor3 = Color3.fromRGB(32, 36, 52)
+	row.BorderSizePixel = 0
+	row.Parent = HubFrame
+	Instance.new("UICorner", row).CornerRadius = UDim.new(0, 9)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -54, 1, 0)
+	lbl.Position = UDim2.new(0, 12, 0, 0)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText
+	lbl.TextColor3 = Color3.new(1, 1, 1)
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 13
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.Parent = row
+
+	local triBtn = Instance.new("TextButton")
+	triBtn.Size = UDim2.new(0, 38, 0, 30)
+	triBtn.Position = UDim2.new(1, -44, 0.5, -15)
+	triBtn.BackgroundColor3 = Color3.fromRGB(225, 80, 135)
+	triBtn.Text = "▶"
+	triBtn.TextColor3 = Color3.new(1, 1, 1)
+	triBtn.Font = Enum.Font.GothamBold
+	triBtn.TextSize = 14
+	triBtn.Parent = row
+	Instance.new("UICorner", triBtn).CornerRadius = UDim.new(0, 7)
+
+	triBtn.MouseButton1Click:Connect(function()
+		launchScriptFromMenu(scriptKey)
+	end)
+end
+
+makeScriptRow("🎯 Aimbot Script", 48, "Aimbot")
+makeScriptRow("💥 FTAP Script", 96, "FTAP")
+makeScriptRow("🎣 Heavy Fish Script", 144, "HeavyFish")
+
+-- Tắt menu tổng = tắt hẳn (không mở lại)
+CloseMenuBtn.MouseButton1Click:Connect(function()
+	HubConfig.MenuOpen = false
+	HubConfig.ActiveScript = nil
+	HubConfig.AimEnabled = false
+	HubConfig.FtapAutoGrab = false
+	HubConfig.FishEnabled = false
+	setHoldState(false)
+	if FovCircle then FovCircle.Visible = false end
+	HubGui:Destroy()
+	MiniGui:Destroy()
+end)
+
+-- Tắt mini UI của script đang chạy
+MiniCloseBtn.MouseButton1Click:Connect(function()
+	HubConfig.ActiveScript = nil
+	HubConfig.AimEnabled = false
+	HubConfig.FtapAutoGrab = false
+	HubConfig.FishEnabled = false
+	setHoldState(false)
+	if FovCircle then FovCircle.Visible = false end
+	MiniGui.Enabled = false
+end)
+
+MiniAction1.MouseButton1Click:Connect(function()
+	local s = HubConfig.ActiveScript
+	if s == "Aimbot" then
+		HubConfig.AimEnabled = not HubConfig.AimEnabled
+	elseif s == "FTAP" then
+		HubConfig.FtapAutoGrab = not HubConfig.FtapAutoGrab
+	elseif s == "HeavyFish" then
+		HubConfig.FishEnabled = not HubConfig.FishEnabled
+		if not HubConfig.FishEnabled then setHoldState(false) end
+	end
+	refreshMiniUI()
+end)
+
+MiniAction2.MouseButton1Click:Connect(function()
+	local s = HubConfig.ActiveScript
+	if s == "Aimbot" then
+		HubConfig.TeamCheck = not HubConfig.TeamCheck
+	elseif s == "FTAP" then
+		flingNearbyParts()
+	elseif s == "HeavyFish" then
+		HubConfig.FishMode = (HubConfig.FishMode == 1) and 2 or 1
+	end
+	refreshMiniUI()
+end)
 
 -- ==================== VÒNG LẶP CHÍNH ====================
 local lastDt = os.clock()
