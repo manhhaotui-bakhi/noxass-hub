@@ -1,4 +1,4 @@
--- Noxass Hub (3 Scripts + Triangle Launchers + Full Close + Low-Lag Cast & Soft Green Spam + Fish OFF On Open)
+-- Noxass Hub (3 Scripts + Triangle Launchers + Full Close + Hold Cast -> Wait Bar -> Soft Spam + FOV Fix)
 -- Dán thay toàn bộ script cũ (không rút gọn)
 
 local Players = game:GetService("Players")
@@ -29,18 +29,19 @@ local HubConfig = {
 	FtapAuraRadius = 22,
 	FtapPower = 180,
 
-	-- Heavy Fish (quăng cần bằng cách giữ -> thả, rồi spam từ từ giữ trong vùng xanh lá, tránh vùng đỏ)
+	-- Heavy Fish (Giữ quăng cần -> Đợi hiện thanh -> Mới spam từ từ giữ vùng xanh lá)
 	FishMode = 1, -- 1: Spam từ từ giữ giữa xanh | 2: Cố định xanh vào lá
 	FishEnabled = false,
 	FishAutoCast = true,
-	FishCastHoldTime = 0.55, -- Giữ nút câu lúc đầu để quăng cần
+	FishCastHoldTime = 0.68, -- Giữ để quăng cần
+	FishCastCooldown = 1.1, -- Thời gian chờ trước khi quăng lại nếu chưa có thanh
 	FishSpamInterval = 0.14, -- Spam từ từ (giây) để không vọt qua vùng đỏ
 	FishSpamHoldTime = 0.055, -- Nhịp giữ ngắn khi spam
 	FishDeadzone = 0.04,
 	FishKp = 1.15,
 	FishKd = 0.45,
 	FishLockSmoothness = 1.0,
-	FishLoopDelay = 0.045, -- Giảm lag (nhịp loop chính)
+	FishLoopDelay = 0.04,
 }
 
 -- Dọn UI cũ nếu re-execute
@@ -57,6 +58,12 @@ if FovCircle then
 	FovCircle.Filled = false
 	FovCircle.Color = Color3.fromRGB(255, 170, 220)
 	FovCircle.Visible = false
+end
+
+local function setFovVisible(v)
+	if FovCircle then
+		pcall(function() FovCircle.Visible = v end)
+	end
 end
 
 local function getClosestTarget()
@@ -142,28 +149,35 @@ local function findCastButton(force)
 	if not force and cachedCastBtn and cachedCastBtn.Parent and cachedCastBtn.Visible then
 		return cachedCastBtn
 	end
+	local bestBtn, bestScore = nil, -1
 	for _, gui in ipairs(PlayerGui:GetDescendants()) do
 		if not isIgnoredGui(gui) and (gui:IsA("TextButton") or gui:IsA("ImageButton")) and gui.Visible then
 			local n = string.lower(gui.Name)
+			local t = gui:IsA("TextButton") and string.lower(gui.Text or "") or ""
+			local score = 0
 			if string.find(n, "cast") or string.find(n, "fish") or string.find(n, "cau") or string.find(n, "reel") then
-				cachedCastBtn = gui
-				return gui
+				score += 5
 			end
-			if gui:IsA("TextButton") then
-				local t = string.lower(gui.Text or "")
-				if string.find(t, "câu cá") or string.find(t, "cast") or string.find(t, "fish") then
-					cachedCastBtn = gui
-					return gui
-				end
+			if string.find(t, "câu cá") or string.find(t, "cast") or string.find(t, "fish") then
+				score += 5
+			end
+			-- Ưu tiên nút nằm nửa bên phải màn hình (như nút câu cá trên mobile)
+			local vp = Camera and Camera.ViewportSize or Vector2.new(1280, 720)
+			if gui.AbsolutePosition.X > vp.X * 0.65 and gui.AbsoluteSize.X >= 45 then
+				score += 3
+			end
+			if score > bestScore then
+				bestScore = score
+				bestBtn = gui
 			end
 		end
 	end
-	cachedCastBtn = nil
-	return nil
+	cachedCastBtn = (bestScore >= 3) and bestBtn or nil
+	return cachedCastBtn
 end
 
 local function findFishingBars(now, force)
-	if not force and (now - lastScanTick) < 0.65 then
+	if not force and (now - lastScanTick) < 0.45 then
 		if cachedGreenBar and cachedBlueBar and cachedGreenBar.Parent and cachedBlueBar.Parent and cachedGreenBar.Visible and cachedBlueBar.Visible then
 			return cachedGreenBar, cachedBlueBar, cachedContainer
 		end
@@ -218,6 +232,14 @@ local lastCastTick = 0
 local prevError = 0
 local holdToken = 0
 
+local function getCastScreenPos(btn)
+	local vp = Camera and Camera.ViewportSize or Vector2.new(1280, 720)
+	if btn and btn.AbsoluteSize.X > 0 and btn.AbsoluteSize.Y > 0 then
+		return btn.AbsolutePosition + (btn.AbsoluteSize * 0.5) + GuiService:GetGuiInset()
+	end
+	return Vector2.new(vp.X * 0.88, vp.Y * 0.42)
+end
+
 local function setHoldState(state)
 	if state == isHolding then return end
 	isHolding = state
@@ -231,8 +253,8 @@ local function setHoldState(state)
 			end
 		end)
 	end
-	if VirtualInputManager and btn then
-		local pos = btn.AbsolutePosition + (btn.AbsoluteSize * 0.5) + GuiService:GetGuiInset()
+	if VirtualInputManager then
+		local pos = getCastScreenPos(btn)
 		pcall(function() VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, state, game, 1) end)
 	end
 end
@@ -254,8 +276,8 @@ local function resetFishState()
 		if btn then
 			pcall(function() if firesignal then firesignal(btn.MouseButton1Up) end end)
 		end
-		if VirtualInputManager and btn then
-			local pos = btn.AbsolutePosition + (btn.AbsoluteSize * 0.5) + GuiService:GetGuiInset()
+		if VirtualInputManager then
+			local pos = getCastScreenPos(btn)
 			pcall(function() VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1) end)
 		end
 	end
@@ -271,7 +293,7 @@ local function scheduleRelease(delaySec, modeCheck)
 	end)
 end
 
--- Giữ nút câu lúc đầu để quăng cần, rồi thả ra chờ cá cắn
+-- Pha 1: Giữ nút câu để quăng cần -> thả ra chờ hiện thanh máu / thanh xanh lá
 local function holdToCastRod()
 	if isCasting then return end
 	isCasting = true
@@ -279,16 +301,21 @@ local function holdToCastRod()
 	local token = holdToken
 
 	local btn = findCastButton(true)
+	local pos = getCastScreenPos(btn)
 	if btn then
-		pcall(function()
-			if firesignal then firesignal(btn.MouseButton1Down) end
-		end)
+		pcall(function() if firesignal then firesignal(btn.MouseButton1Down) end end)
 	end
-	setHoldState(true)
+	if VirtualInputManager then
+		pcall(function() VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, true, game, 1) end)
+	end
+	isHolding = true
 
 	task.delay(HubConfig.FishCastHoldTime, function()
 		if token == holdToken then
-			setHoldState(false)
+			isHolding = false
+			if VirtualInputManager then
+				pcall(function() VirtualInputManager:SendMouseButtonEvent(pos.X, pos.Y, 0, false, game, 1) end)
+			end
 			if btn then
 				pcall(function()
 					if firesignal then
@@ -393,7 +420,6 @@ MiniTitle.TextSize = 13
 MiniTitle.TextXAlignment = Enum.TextXAlignment.Left
 MiniTitle.Parent = MiniFrame
 
--- Nút mở lại Menu tổng (đặc biệt tiện cho Heavy Fish)
 local MiniMenuBtn = Instance.new("TextButton")
 MiniMenuBtn.Size = UDim2.new(0, 62, 0, 24)
 MiniMenuBtn.Position = UDim2.new(1, -98, 0, 6)
@@ -472,7 +498,7 @@ local function launchScriptFromMenu(scriptKey)
 	HubConfig.FtapAutoGrab = false
 	HubConfig.FishEnabled = false
 	resetFishState()
-	if FovCircle then FovCircle.Visible = false end
+	setFovVisible(false)
 
 	HubConfig.ActiveScript = scriptKey
 	if scriptKey == "Aimbot" then
@@ -480,8 +506,8 @@ local function launchScriptFromMenu(scriptKey)
 	elseif scriptKey == "FTAP" then
 		HubConfig.FtapAutoGrab = true
 	elseif scriptKey == "HeavyFish" then
-		-- Mới bật script Heavy Fish thì auto câu luôn là OFF
 		HubConfig.FishEnabled = false
+		setFovVisible(false)
 	end
 
 	HubConfig.MenuOpen = false
@@ -529,7 +555,6 @@ makeScriptRow("🎯 Aimbot Script", 48, "Aimbot")
 makeScriptRow("💥 FTAP Script", 96, "FTAP")
 makeScriptRow("🎣 Heavy Fish Script", 144, "HeavyFish")
 
--- Mở lại Menu tổng từ Mini UI (ẩn Mini UI để gọn)
 MiniMenuBtn.MouseButton1Click:Connect(function()
 	resetFishState()
 	HubConfig.MenuOpen = true
@@ -537,7 +562,6 @@ MiniMenuBtn.MouseButton1Click:Connect(function()
 	MiniGui.Enabled = false
 end)
 
--- Tắt menu tổng = tắt hẳn (không mở lại)
 CloseMenuBtn.MouseButton1Click:Connect(function()
 	HubConfig.MenuOpen = false
 	HubConfig.ActiveScript = nil
@@ -545,19 +569,18 @@ CloseMenuBtn.MouseButton1Click:Connect(function()
 	HubConfig.FtapAutoGrab = false
 	HubConfig.FishEnabled = false
 	resetFishState()
-	if FovCircle then FovCircle.Visible = false end
+	setFovVisible(false)
 	HubGui:Destroy()
 	MiniGui:Destroy()
 end)
 
--- Tắt mini UI của script đang chạy
 MiniCloseBtn.MouseButton1Click:Connect(function()
 	HubConfig.ActiveScript = nil
 	HubConfig.AimEnabled = false
 	HubConfig.FtapAutoGrab = false
 	HubConfig.FishEnabled = false
 	resetFishState()
-	if FovCircle then FovCircle.Visible = false end
+	setFovVisible(false)
 	MiniGui.Enabled = false
 end)
 
@@ -570,6 +593,11 @@ MiniAction1.MouseButton1Click:Connect(function()
 	elseif s == "HeavyFish" then
 		HubConfig.FishEnabled = not HubConfig.FishEnabled
 		resetFishState()
+		-- Bật Auto Fish thì giữ quăng cần ngay lập tức (không chờ cooldown đầu)
+		if HubConfig.FishEnabled and HubConfig.FishAutoCast then
+			lastCastTick = os.clock()
+			holdToCastRod()
+		end
 	end
 	refreshMiniUI()
 end)
@@ -587,7 +615,7 @@ MiniAction2.MouseButton1Click:Connect(function()
 	refreshMiniUI()
 end)
 
--- ==================== VÒNG LẶP CHÍNH (GIẢM LAG + CHỐNG VỌT VÙNG ĐỎ) ====================
+-- ==================== VÒNG LẶP CHÍNH ====================
 local lastDt = os.clock()
 local lastFtapTick = 0
 local alive = true
@@ -596,14 +624,13 @@ HubGui.Destroying:Connect(function()
 	alive = false
 end)
 
--- Mode 2 khóa UI nhẹ ở RenderStepped (chỉ chạy khi bật Mode 2)
 RunService.RenderStepped:Connect(function()
 	if not alive then return end
 	Camera = Workspace.CurrentCamera
 
-	if HubConfig.AimEnabled and Camera then
+	if HubConfig.ActiveScript == "Aimbot" and HubConfig.AimEnabled and Camera then
+		setFovVisible(true)
 		if FovCircle then
-			FovCircle.Visible = true
 			FovCircle.Radius = HubConfig.AimFOV
 			FovCircle.Position = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
 		end
@@ -613,8 +640,8 @@ RunService.RenderStepped:Connect(function()
 			local goalCF = CFrame.lookAt(curCF.Position, target.Position)
 			Camera.CFrame = curCF:Lerp(goalCF, math.clamp(HubConfig.AimSmooth, 0.02, 1))
 		end
-	elseif FovCircle then
-		FovCircle.Visible = false
+	else
+		setFovVisible(false)
 	end
 
 	if HubConfig.FishEnabled and HubConfig.FishMode == 2 then
@@ -625,25 +652,23 @@ RunService.RenderStepped:Connect(function()
 	end
 end)
 
--- Loop nặng tách ra task.spawn để giảm lag & giữ di chuyển mượt
 task.spawn(function()
 	while alive do
 		local now = os.clock()
 		local dt = math.clamp(now - lastDt, 0.001, 0.25)
 		lastDt = now
 
-		-- FTAP
 		if HubConfig.FtapAutoGrab and (now - lastFtapTick) >= 0.45 then
 			lastFtapTick = now
 			flingNearbyParts()
 		end
 
-		-- Heavy Fish
 		if HubConfig.FishEnabled then
 			local greenBar, blueBar, container = findFishingBars(now, false)
 			if not greenBar or not blueBar then
+				-- Chưa hiện thanh máu/thanh xanh lá: giữ quăng cần -> thả -> chờ cá cắn (không spam)
 				if isHolding and not isCasting then setHoldState(false) end
-				if HubConfig.FishAutoCast and (not isCasting) and (now - lastCastTick) > 2.4 then
+				if HubConfig.FishAutoCast and (not isCasting) and (now - lastCastTick) >= HubConfig.FishCastCooldown then
 					lastCastTick = now
 					holdToCastRod()
 				end
@@ -654,7 +679,7 @@ task.spawn(function()
 					scheduleRelease(0.03, 2)
 				end
 			else
-				-- Mode 1: Spam từ từ giữ thanh xanh dương nằm gọn trong vùng xanh lá (tránh vọt qua vùng đỏ)
+				-- Đã hiện thanh: spam từ từ giữ xanh dương trong vùng xanh lá, tránh vùng đỏ
 				local gPos, gSize = greenBar.AbsolutePosition, greenBar.AbsoluteSize
 				local bPos, bSize = blueBar.AbsolutePosition, blueBar.AbsoluteSize
 				local horizontal = gSize.X >= gSize.Y
@@ -665,7 +690,6 @@ task.spawn(function()
 				local bCenter = horizontal and (bPos.X + bSize.X * 0.5) or (bPos.Y + bSize.Y * 0.5)
 				local span = math.max(1, horizontal and (container and container.AbsoluteSize.X or gSize.X * 3) or (container and container.AbsoluteSize.Y or gSize.Y * 3))
 
-				-- Ngưỡng an toàn: sát mép trên/phải vùng xanh lá thì thả hẳn để không lọt vùng đỏ
 				local nearTopEdge = (horizontal and (bCenter > gEnd - gSize.X * 0.22)) or ((not horizontal) and (bCenter < gStart + gSize.Y * 0.22))
 
 				local errorNorm = (gCenter - bCenter) / span
