@@ -37,9 +37,8 @@ local CONFIG = {
 	MaxUfoHeight = 450,
 	FallSpeed = 32,
 	StrikePower = 250,
-	Ring2Radius = 5.5,
-	Ring3Radius = 11.5,
-	MaxSpreadOffset = 14.0,
+	RingGapMultiplier = 1.2, -- Quả tâm -> vòng 1: 1.2x nhân vật; vòng 1 -> vòng 2: thêm 1.2x nhân vật (2.4x từ tâm)
+	MaxSpreadOffset = 28.0,
 	StrikeTriggerMultiplier = 2.0,
 	StrikeMaxDuration = 2.0,
 	Theme = {
@@ -295,6 +294,7 @@ local function addBomb(part, headOrbit)
 		headAngle = (#Bombs + 1) * 1.2,
 		captureGrace = 0.25,
 		ring = 1,
+		ringMultiplier = 0,
 		angle = 0,
 		radius = 0,
 		mode = "orbit",
@@ -440,39 +440,50 @@ local function getGroundAimPoint()
 	return basePoint
 end
 
--- =================== PHAN TANG QUY DAO (1 / 3 / CON LAI) ===================
-local function assignBombRings(list)
+-- =================== PHAN TANG QUY DAO (TACH 1.2x NHAN VAT) ===================
+local function assignBombRings(list, charHeight)
 	local count = #list
+	local step = charHeight * CONFIG.RingGapMultiplier -- ~1.2x chiều cao nhân vật
+
 	if count >= 5 then
-		list[1].ring = 1
+		-- Quả tâm: 0
+		list[1].ring = 0
+		list[1].ringMultiplier = 0
 		list[1].radius = 0
 		list[1].angle = 0
 
-		local ring2Count = 3
+		-- Vòng 1 (3 quả): tách khỏi quả tâm 1.2x nhân vật
+		local ring1Count = 3
 		for i = 2, math.min(count, 4) do
 			local idx = i - 2
-			list[i].ring = 2
-			list[i].radius = CONFIG.Ring2Radius
-			list[i].angle = (idx / ring2Count) * math.pi * 2
+			list[i].ring = 1
+			list[i].ringMultiplier = 1
+			list[i].radius = step
+			list[i].angle = (idx / ring1Count) * math.pi * 2
 		end
 
-		local ring3Count = math.max(count - 4, 1)
+		-- Vòng 2 (còn lại): tách khỏi vòng 1 thêm 1.2x nhân vật (tổng 2.4x từ tâm)
+		local ring2Count = math.max(count - 4, 1)
 		for i = 5, count do
 			local idx = i - 5
-			list[i].ring = 3
-			list[i].radius = CONFIG.Ring3Radius
-			list[i].angle = (idx / ring3Count) * math.pi * 2
+			list[i].ring = 2
+			list[i].ringMultiplier = 2
+			list[i].radius = step * 2
+			list[i].angle = (idx / ring2Count) * math.pi * 2
 		end
 	else
-		list[1].ring = 1
+		-- 3 - 4 quả: 1 quả tâm, còn lại ở vòng 1 tách 1.2x nhân vật
+		list[1].ring = 0
+		list[1].ringMultiplier = 0
 		list[1].radius = 0
 		list[1].angle = 0
 
 		local outerCount = math.max(count - 1, 1)
 		for i = 2, count do
 			local idx = i - 2
-			list[i].ring = 2
-			list[i].radius = CONFIG.Ring2Radius
+			list[i].ring = 1
+			list[i].ringMultiplier = 1
+			list[i].radius = step
 			list[i].angle = (idx / outerCount) * math.pi * 2
 		end
 	end
@@ -510,7 +521,7 @@ local function actionPhaoQuyDaoTest()
 	OrbitalPhase = "falling"
 	State.OrbitalRunning = true
 
-	assignBombRings(list)
+	assignBombRings(list, charHeight)
 
 	for _, entry in ipairs(list) do
 		entry.headOrbit = false
@@ -528,7 +539,7 @@ local function actionPhaoQuyDaoTest()
 		end)
 	end
 
-	notify("noxass hub", "Pháo quỹ đạo (" .. tostring(#list) .. " bom) cao " .. tostring(math.floor(ufoHeight)) .. " stud!", 3)
+	notify("noxass hub", "Pháo quỹ đạo (" .. tostring(#list) .. " bom) tách " .. string.format("%.1f", charHeight * CONFIG.RingGapMultiplier) .. " stud/tầng!", 3)
 end
 
 -- =================== GIAO DIEN MENU (GIU NGUYEN NHU CU) ===================
@@ -835,7 +846,12 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 				activeCount += 1
 				if entry.mode == "striking" then
 					entry.strikeTimer += dt
-					local toTarget = (OrbitalGroundPos + Vector3.new(0, 0.5, 0)) - part.Position
+					local strikeTarget = OrbitalGroundPos + Vector3.new(
+						math.cos(entry.angle) * (entry.radius * 0.35),
+						0.5,
+						math.sin(entry.angle) * (entry.radius * 0.35)
+					)
+					local toTarget = strikeTarget - part.Position
 					local dir = toTarget.Magnitude > 0.1 and toTarget.Unit or Vector3.new(0, -1, 0)
 					pcall(function()
 						part.AssemblyLinearVelocity = dir * CONFIG.StrikePower
@@ -845,7 +861,7 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 						entry.mode = "orbit"
 					end
 				elseif entry.mode == "falling" then
-					local spreadScale = math.min(entry.radius * (0.25 + spreadRatio * 1.15), CONFIG.MaxSpreadOffset)
+					local spreadScale = math.min(entry.radius * (0.2 + spreadRatio * 0.8), CONFIG.MaxSpreadOffset)
 					local targetPos = Vector3.new(
 						OrbitalGroundPos.X + math.cos(entry.angle) * spreadScale,
 						OrbitalGroundPos.Y + heightAboveGround,
@@ -853,9 +869,9 @@ trackConnection(RunService.Heartbeat:Connect(function(dt)
 					)
 					local delta = targetPos - part.Position
 					local vel = Vector3.new(
-						math.clamp(delta.X * 7, -65, 65),
+						math.clamp(delta.X * 8, -85, 85),
 						-CONFIG.FallSpeed + math.clamp(delta.Y * 2.5, -25, 25),
-						math.clamp(delta.Z * 7, -65, 65)
+						math.clamp(delta.Z * 8, -85, 85)
 					)
 					pcall(function()
 						part.AssemblyLinearVelocity = vel
@@ -925,4 +941,4 @@ trackConnection(LocalPlayer.CharacterAdded:Connect(function()
 	for _, fn in ipairs(refreshCallbacks) do fn() end
 end))
 
-notify("noxass hub", "Bản test sẵn sàng: Nạp bom + ESP bom + Pháo quỹ đạo!", 3)
+notify("noxass hub", "Bản test sẵn sàng: tách tầng 1.2x nhân vật!", 3)
