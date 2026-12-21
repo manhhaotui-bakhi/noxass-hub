@@ -22,7 +22,6 @@ local CONFIG = {
 	AimbotEnabled = true,
 	EspEnabled = true,
 	LowTextureEnabled = true, -- Giam texture & hieu ung trang tri cho do lag
-	SkipCooldown = 6.0,       -- Thoi gian tam bo qua muc tieu vua doi (giay)
 	FOV = 140,                -- 1 - 250
 	MinFOV = 1,
 	MaxFOV = 250,
@@ -39,7 +38,6 @@ local AimingHold = false
 local MenuOpen = CONFIG.AutoOpenMenu
 local LockSuspended = false
 local LockedPlayer = nil
-local SkippedTargets = {} -- [Player] = expireClock
 
 local IgnoredPlayerNames = {
 	-- Vi du: ["ten_dong_doi"] = true,
@@ -88,23 +86,6 @@ UnaimBtn.Active = true
 UnaimBtn.Parent = ScreenGui
 addCorner(UnaimBtn, 10)
 addStroke(UnaimBtn, Color3.fromRGB(210, 220, 235), 1.2, 0.55)
-
--- =================== NUT DOI MUC TIEU MO MO DUOI NUT BO/AIM ===================
-local SwitchTargetBtn = Instance.new("TextButton")
-SwitchTargetBtn.Name = "TopBarSwitchTargetBtn"
-SwitchTargetBtn.Size = UDim2.fromOffset(44, 28)
-SwitchTargetBtn.Position = UDim2.fromOffset(224, 44)
-SwitchTargetBtn.BackgroundColor3 = Color3.fromRGB(24, 28, 36)
-SwitchTargetBtn.BackgroundTransparency = 0.62
-SwitchTargetBtn.Text = "Đổi"
-SwitchTargetBtn.TextColor3 = Color3.fromRGB(235, 242, 252)
-SwitchTargetBtn.TextTransparency = 0.2
-SwitchTargetBtn.TextSize = 10
-SwitchTargetBtn.Font = Enum.Font.GothamBold
-SwitchTargetBtn.Active = true
-SwitchTargetBtn.Parent = ScreenGui
-addCorner(SwitchTargetBtn, 9)
-addStroke(SwitchTargetBtn, Color3.fromRGB(180, 200, 230), 1.1, 0.62)
 
 -- =================== VONG FOV CAN GIUA TAM '+' ===================
 local FovCircle = Instance.new("Frame")
@@ -430,16 +411,6 @@ do
 end
 
 -- =================== KIEM TRA MUC TIEU TAC DONG DUOC ===================
-local function isSkippedTarget(plr)
-	local exp = SkippedTargets[plr]
-	if not exp then return false end
-	if os.clock() >= exp then
-		SkippedTargets[plr] = nil
-		return false
-	end
-	return true
-end
-
 local function isEnemyTargetable(plr)
 	if not plr or plr == LocalPlayer then return false end
 	if IgnoredPlayerNames[string.lower(plr.Name)] then return false end
@@ -500,59 +471,6 @@ local function refreshEsp()
 	end
 end
 
--- =================== DOI MUC TIEU (BO QUA TAM THOI, FALLBACK VE MUC TIEU CU) ===================
-local function pickNewLockedPlayer(ignoreSkipped)
-	Camera = Workspace.CurrentCamera
-	if not Camera then return nil end
-
-	local vp = Camera.ViewportSize
-	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
-	local originPos = Camera.CFrame.Position
-
-	local bestPlr = nil
-	local bestDist = CONFIG.FOV
-	local fallbackPlr = nil
-	local fallbackDist = CONFIG.FOV
-
-	for _, plr in ipairs(Players:GetPlayers()) do
-		local part = getHeadPart(plr)
-		if part and (part.Position - originPos).Magnitude <= CONFIG.MaxDistance then
-			local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
-			if onScreen and screenPos.Z > 0 then
-				local dist2D = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
-				if dist2D <= CONFIG.FOV and isVisible(part, originPos) then
-					if dist2D <= fallbackDist then
-						fallbackDist = dist2D
-						fallbackPlr = plr
-					end
-					if not (ignoreSkipped and isSkippedTarget(plr)) and dist2D <= bestDist then
-						bestDist = dist2D
-						bestPlr = plr
-					end
-				end
-			end
-		end
-	end
-
-	return bestPlr or fallbackPlr
-end
-
-SwitchTargetBtn.MouseButton1Click:Connect(function()
-	local prev = LockedPlayer
-	if prev then
-		SkippedTargets[prev] = os.clock() + CONFIG.SkipCooldown
-	end
-	local nextPlr = pickNewLockedPlayer(true)
-	if nextPlr and nextPlr ~= prev then
-		LockedPlayer = nextPlr
-	else
-		if prev then
-			SkippedTargets[prev] = nil
-		end
-		LockedPlayer = prev or pickNewLockedPlayer(false)
-	end
-end)
-
 UnaimBtn.MouseButton1Click:Connect(function()
 	LockSuspended = not LockSuspended
 	if LockSuspended then
@@ -603,7 +521,7 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
--- =================== AIM QUAY CA NHAN VAT + SUNG (1 VONG LAP CHUAN) ===================
+-- =================== AIM QUAY CA NHAN VAT + SUNG ===================
 local LOCK_BIND_NAME = "NoxassHardPinBind"
 local SavedAutoRotate = nil
 
@@ -633,27 +551,19 @@ local function pinCharacterAndGunToTarget(targetPos)
 
 	local root = char:FindFirstChild("HumanoidRootPart")
 	if root and root:IsA("BasePart") then
-		local camPos = Camera and Camera.CFrame.Position or root.Position
-		local aimDirXZ = Vector3.new(targetPos.X - camPos.X, 0, targetPos.Z - camPos.Z)
-		if aimDirXZ.Magnitude < 0.05 then
-			aimDirXZ = Vector3.new(targetPos.X - root.Position.X, 0, targetPos.Z - root.Position.Z)
-		end
-		if aimDirXZ.Magnitude > 0.05 then
-			local targetYaw = math.atan2(-aimDirXZ.X, -aimDirXZ.Z)
-			local pos = root.Position
-			root.CFrame = CFrame.new(pos) * CFrame.Angles(0, targetYaw, 0)
-			root.AssemblyAngularVelocity = Vector3.zero
+		local toTargetXZ = Vector3.new(targetPos.X - root.Position.X, 0, targetPos.Z - root.Position.Z)
+		if toTargetXZ.Magnitude > 0.05 then
+			root.CFrame = CFrame.lookAt(root.Position, root.Position + toTargetXZ.Unit)
 		end
 	end
 
 	local tool = char:FindFirstChildOfClass("Tool")
 	if tool then
-		for _, d in ipairs(tool:GetDescendants()) do
-			if d:IsA("BasePart") and not d.Anchored then
-				pcall(function()
-					d.AssemblyAngularVelocity = Vector3.zero
-				end)
-			end
+		local handle = tool:FindFirstChild("Handle")
+		if handle and handle:IsA("BasePart") and not handle.Anchored then
+			pcall(function()
+				handle.AssemblyAngularVelocity = Vector3.zero
+			end)
 		end
 	end
 end
@@ -682,10 +592,40 @@ local function getLockedHeadStrict(plr)
 	return (root and root:IsA("BasePart")) and root or nil
 end
 
+local function pickNewLockedPlayer()
+	Camera = Workspace.CurrentCamera
+	if not Camera then return nil end
+
+	local vp = Camera.ViewportSize
+	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+	local originPos = Camera.CFrame.Position
+
+	local bestPlr = nil
+	local bestDist = CONFIG.FOV
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local part = getHeadPart(plr)
+		if part and (part.Position - originPos).Magnitude <= CONFIG.MaxDistance then
+			local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+			if onScreen and screenPos.Z > 0 then
+				local dist2D = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+				if dist2D <= bestDist and isVisible(part, originPos) then
+					bestDist = dist2D
+					bestPlr = plr
+				end
+			end
+		end
+	end
+
+	return bestPlr
+end
+
 local espAccum = 0
+local lastLockedHead = nil
+
 pcall(function() RunService:UnbindFromRenderStep(LOCK_BIND_NAME) end)
 
-RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 2, function(dt)
+RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt)
 	Camera = Workspace.CurrentCamera
 	if not Camera then return end
 
@@ -703,25 +643,34 @@ RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 2
 
 	local shouldAim = CONFIG.AimbotEnabled and (not LockSuspended) and (UserInputService.TouchEnabled or AimingHold)
 	if not shouldAim then
+		lastLockedHead = nil
 		setCharacterAutoRotate(true)
 		return
 	end
 
 	local lockedHead = getLockedHeadStrict(LockedPlayer)
-	if not lockedHead or isSkippedTarget(LockedPlayer) then
-		LockedPlayer = pickNewLockedPlayer(true)
+	if not lockedHead then
+		LockedPlayer = pickNewLockedPlayer()
 		lockedHead = getLockedHeadStrict(LockedPlayer)
 	end
 
+	lastLockedHead = lockedHead
 	if lockedHead then
 		setCharacterAutoRotate(false)
-		local camPos = Camera.CFrame.Position
-		Camera.CameraType = Enum.CameraType.Custom
-		Camera.CFrame = CFrame.lookAt(camPos, lockedHead.Position)
 		pinCharacterAndGunToTarget(lockedHead.Position)
+		Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, lockedHead.Position)
 	else
 		setCharacterAutoRotate(true)
 	end
+end)
+
+RunService.RenderStepped:Connect(function()
+	if not lastLockedHead or not CONFIG.AimbotEnabled or LockSuspended then return end
+	if not (UserInputService.TouchEnabled or AimingHold) then return end
+	Camera = Workspace.CurrentCamera
+	if not Camera then return end
+	pinCharacterAndGunToTarget(lastLockedHead.Position)
+	Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, lastLockedHead.Position)
 end)
 
 refreshToggles()
