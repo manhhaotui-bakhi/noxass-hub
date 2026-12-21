@@ -22,6 +22,13 @@ local CONFIG = {
 	AimbotEnabled = true,
 	EspEnabled = true,
 	LowTextureEnabled = true, -- Giam texture & hieu ung trang tri cho do lag
+	ConDauDurtMeChongEnabled = true, -- FTAP: Con dau durt me chong
+	BombOrbitRadius = 36,     -- Ban kinh quy dao tim bomb (studs)
+	RequiredBombs = 2,        -- Can >= 2 bomb trong vong quy dao
+	BackoffMultiplier = 1.2,  -- Lui lai 1.2 lan kich thuoc nhan vat
+	DashSpeedMultiplier = 2.1,-- Toc do lao = 2.1 lan toc do di chuyen
+	PinDuration = 1.6,        -- Thoi gian ghim nhan vat tai tam vong tron (giay)
+	SkipCooldown = 6.0,       -- Thoi gian tam bo qua muc tieu vua doi (giay)
 	FOV = 140,                -- 1 - 250
 	MinFOV = 1,
 	MaxFOV = 250,
@@ -38,6 +45,7 @@ local AimingHold = false
 local MenuOpen = CONFIG.AutoOpenMenu
 local LockSuspended = false
 local LockedPlayer = nil
+local SkippedTargets = {} -- [Player] = expireClock
 
 local IgnoredPlayerNames = {
 	-- Vi du: ["ten_dong_doi"] = true,
@@ -87,6 +95,23 @@ UnaimBtn.Parent = ScreenGui
 addCorner(UnaimBtn, 10)
 addStroke(UnaimBtn, Color3.fromRGB(210, 220, 235), 1.2, 0.55)
 
+-- =================== NUT DOI MUC TIEU MO MO DUOI NUT BO/AIM ===================
+local SwitchTargetBtn = Instance.new("TextButton")
+SwitchTargetBtn.Name = "TopBarSwitchTargetBtn"
+SwitchTargetBtn.Size = UDim2.fromOffset(44, 28)
+SwitchTargetBtn.Position = UDim2.fromOffset(224, 44)
+SwitchTargetBtn.BackgroundColor3 = Color3.fromRGB(24, 28, 36)
+SwitchTargetBtn.BackgroundTransparency = 0.62
+SwitchTargetBtn.Text = "Đổi"
+SwitchTargetBtn.TextColor3 = Color3.fromRGB(235, 242, 252)
+SwitchTargetBtn.TextTransparency = 0.2
+SwitchTargetBtn.TextSize = 10
+SwitchTargetBtn.Font = Enum.Font.GothamBold
+SwitchTargetBtn.Active = true
+SwitchTargetBtn.Parent = ScreenGui
+addCorner(SwitchTargetBtn, 9)
+addStroke(SwitchTargetBtn, Color3.fromRGB(180, 200, 230), 1.1, 0.62)
+
 -- =================== VONG FOV CAN GIUA TAM '+' ===================
 local FovCircle = Instance.new("Frame")
 FovCircle.Name = "FovCircle"
@@ -116,8 +141,8 @@ addStroke(MenuBtn, Color3.fromRGB(165, 175, 190), 1.5, 0)
 -- =================== BANG MENU CHINH ===================
 local MainFrame = Instance.new("Frame")
 MainFrame.Name = "AimbotMenuFrame"
-MainFrame.Size = UDim2.fromOffset(236, 276)
-MainFrame.Position = UDim2.new(0.5, -118, 0.5, -138)
+MainFrame.Size = UDim2.fromOffset(236, 320)
+MainFrame.Position = UDim2.new(0.5, -118, 0.5, -160)
 MainFrame.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
 MainFrame.Visible = MenuOpen
 MainFrame.Active = true
@@ -211,9 +236,19 @@ TextureBtn.Parent = MainFrame
 addCorner(TextureBtn, 9)
 local texStroke = addStroke(TextureBtn, Color3.fromRGB(130, 140, 155), 1.3, 0)
 
+local FtapBtn = Instance.new("TextButton")
+FtapBtn.Size = UDim2.new(1, -20, 0, 36)
+FtapBtn.Position = UDim2.fromOffset(10, 180)
+FtapBtn.TextSize = 12
+FtapBtn.Font = Enum.Font.GothamBold
+FtapBtn.TextColor3 = Color3.fromRGB(245, 248, 252)
+FtapBtn.Parent = MainFrame
+addCorner(FtapBtn, 9)
+local ftapStroke = addStroke(FtapBtn, Color3.fromRGB(130, 140, 155), 1.3, 0)
+
 local FovLabel = Instance.new("TextLabel")
 FovLabel.Size = UDim2.new(1, -20, 0, 22)
-FovLabel.Position = UDim2.fromOffset(10, 182)
+FovLabel.Position = UDim2.fromOffset(10, 226)
 FovLabel.BackgroundTransparency = 1
 FovLabel.Text = "Tâm bắn (FOV): " .. tostring(CONFIG.FOV)
 FovLabel.TextColor3 = Color3.fromRGB(220, 228, 238)
@@ -224,7 +259,7 @@ FovLabel.Parent = MainFrame
 
 local SliderBg = Instance.new("Frame")
 SliderBg.Size = UDim2.new(1, -20, 0, 16)
-SliderBg.Position = UDim2.fromOffset(10, 210)
+SliderBg.Position = UDim2.fromOffset(10, 254)
 SliderBg.BackgroundColor3 = Color3.fromRGB(42, 46, 56)
 SliderBg.Parent = MainFrame
 addCorner(SliderBg, 8)
@@ -239,9 +274,9 @@ addCorner(SliderFill, 8)
 
 local SliderHint = Instance.new("TextLabel")
 SliderHint.Size = UDim2.new(1, -20, 0, 22)
-SliderHint.Position = UDim2.fromOffset(10, 238)
+SliderHint.Position = UDim2.fromOffset(10, 282)
 SliderHint.BackgroundTransparency = 1
-SliderHint.Text = "Ghim đầu cố định (1 - 250) • Giảm lag"
+SliderHint.Text = "Ghim đầu (1 - 250) • Con dâu dựt mẹ chồng"
 SliderHint.TextColor3 = Color3.fromRGB(150, 160, 175)
 SliderHint.TextSize = 11
 SliderHint.Font = Enum.Font.Gotham
@@ -371,6 +406,16 @@ local function refreshToggles()
 		texStroke.Color = Color3.fromRGB(110, 120, 135)
 	end
 
+	if CONFIG.ConDauDurtMeChongEnabled then
+		FtapBtn.Text = "Con dâu dựt mẹ chồng: ON"
+		FtapBtn.BackgroundColor3 = Color3.fromRGB(168, 62, 102)
+		ftapStroke.Color = Color3.fromRGB(255, 195, 218)
+	else
+		FtapBtn.Text = "Con dâu dựt mẹ chồng: OFF"
+		FtapBtn.BackgroundColor3 = Color3.fromRGB(36, 40, 48)
+		ftapStroke.Color = Color3.fromRGB(110, 120, 135)
+	end
+
 	refreshUnaimBtn()
 end
 
@@ -411,6 +456,16 @@ do
 end
 
 -- =================== KIEM TRA MUC TIEU TAC DONG DUOC ===================
+local function isSkippedTarget(plr)
+	local exp = SkippedTargets[plr]
+	if not exp then return false end
+	if os.clock() >= exp then
+		SkippedTargets[plr] = nil
+		return false
+	end
+	return true
+end
+
 local function isEnemyTargetable(plr)
 	if not plr or plr == LocalPlayer then return false end
 	if IgnoredPlayerNames[string.lower(plr.Name)] then return false end
@@ -471,6 +526,222 @@ local function refreshEsp()
 	end
 end
 
+-- =================== FTAP: CON DAU DURT ME CHONG ===================
+local FtapBusy = false
+
+local function getCharacterRadius()
+	local char = LocalPlayer.Character
+	if not char then return 3 end
+	local ok, size = pcall(function()
+		local _, s = char:GetBoundingBox()
+		return s
+	end)
+	if ok and size then
+		return math.max(2.2, math.max(size.X, size.Z) * 0.5)
+	end
+	return 3
+end
+
+local function raycastGroundFromAim()
+	Camera = Workspace.CurrentCamera
+	if not Camera then return nil end
+	local vp = Camera.ViewportSize
+	local ray = Camera:ViewportPointToRay(vp.X * 0.5, vp.Y * 0.5)
+
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { LocalPlayer.Character, EspFolder }
+
+	local result = Workspace:Raycast(ray.Origin, ray.Direction * CONFIG.MaxDistance, params)
+	if result then
+		return result.Position, result.Normal
+	end
+	return nil
+end
+
+local function countBombsInOrbit(centerPos)
+	local count = 0
+	local bombs = {}
+	for _, obj in ipairs(Workspace:GetDescendants()) do
+		if obj:IsA("BasePart") then
+			local n = string.lower(obj.Name)
+			if string.find(n, "bomb", 1, true) or string.find(n, "tnt", 1, true) or string.find(n, "explos", 1, true) then
+				if (obj.Position - centerPos).Magnitude <= CONFIG.BombOrbitRadius then
+					count += 1
+					table.insert(bombs, obj)
+				end
+			end
+		end
+	end
+	return count, bombs
+end
+
+local function createEspGroundRing(groundPos, radius)
+	local part = Instance.new("Part")
+	part.Name = "NoxassConDauRing"
+	part.Anchored = true
+	part.CanCollide = false
+	part.CastShadow = false
+	part.Material = Enum.Material.Neon
+	part.Color = Color3.fromRGB(220, 224, 232) -- Xam nhat + vien trang
+	part.Transparency = 0.55
+	part.Size = Vector3.new(0.18, radius * 2, radius * 2)
+	part.CFrame = CFrame.new(groundPos + Vector3.new(0, 0.12, 0)) * CFrame.Angles(0, 0, math.rad(90))
+	part.Parent = EspFolder
+
+	local sel = Instance.new("SelectionSphere")
+	sel.Color3 = Color3.fromRGB(255, 255, 255)
+	sel.SurfaceColor3 = Color3.fromRGB(145, 150, 160)
+	sel.SurfaceTransparency = 0.72
+	sel.Adornee = part
+	sel.Parent = part
+
+	return part
+end
+
+local function triggerConDauDurtMeChong()
+	if FtapBusy or not CONFIG.ConDauDurtMeChongEnabled then return end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not char or not hum or not root or hum.Health <= 0 then return end
+
+	local groundPos = raycastGroundFromAim()
+	if not groundPos then return end
+
+	local bombCount, bombs = countBombsInOrbit(groundPos)
+	if bombCount < CONFIG.RequiredBombs then return end
+
+	FtapBusy = true
+	task.spawn(function()
+		local radius = getCharacterRadius()
+		local ring = createEspGroundRing(groundPos, radius)
+
+		-- 1. Lui lai 1.2 lan kich thuoc nhan vat
+		local backDist = radius * CONFIG.BackoffMultiplier
+		local flatDir = Vector3.new(root.Position.X - groundPos.X, 0, root.Position.Z - groundPos.Z)
+		if flatDir.Magnitude < 0.1 then
+			flatDir = -Vector3.new(Camera.CFrame.LookVector.X, 0, Camera.CFrame.LookVector.Z)
+		end
+		flatDir = flatDir.Unit
+		local backPos = Vector3.new(groundPos.X, root.Position.Y, groundPos.Z) + flatDir * backDist
+		pcall(function()
+			root.CFrame = CFrame.lookAt(backPos, Vector3.new(groundPos.X, root.Position.Y, groundPos.Z))
+		end)
+
+		-- 2. Lao voi toc do 2.1 lan toc do di chuyen toi tam vong tron
+		local baseSpeed = hum.WalkSpeed > 0 and hum.WalkSpeed or 16
+		local dashSpeed = baseSpeed * CONFIG.DashSpeedMultiplier
+		local targetPinPos = Vector3.new(groundPos.X, root.Position.Y, groundPos.Z)
+		local oldAutoRotate = hum.AutoRotate
+		hum.AutoRotate = false
+
+		local elapsed = 0
+		while elapsed < 1.2 and root and root.Parent and hum.Health > 0 do
+			local dt = RunService.RenderStepped:Wait()
+			elapsed += dt
+			local toTarget = targetPinPos - root.Position
+			local dist = toTarget.Magnitude
+			if dist <= math.max(1.2, radius * 0.45) then
+				break
+			end
+			local step = math.min(dist, dashSpeed * dt)
+			local dir = toTarget.Unit
+			pcall(function()
+				root.AssemblyLinearVelocity = dir * dashSpeed
+				root.CFrame = CFrame.lookAt(root.Position + dir * step, targetPinPos)
+			end)
+		end
+
+		-- 3. No (thu kich hoat bomb gan nhat) + ghim nhan vat tai tam vong tron
+		pcall(function()
+			for _, b in ipairs(bombs) do
+				if b and b.Parent then
+					b.AssemblyLinearVelocity = Vector3.zero
+				end
+			end
+			local exp = Instance.new("Explosion")
+			exp.Position = groundPos
+			exp.BlastRadius = radius * 2.2
+			exp.BlastPressure = 0
+			exp.Parent = Workspace
+			task.delay(0.4, function()
+				if exp and exp.Parent then exp:Destroy() end
+			end)
+		end)
+
+		pcall(function()
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.AssemblyAngularVelocity = Vector3.zero
+			root.CFrame = CFrame.new(targetPinPos)
+			root.Anchored = true
+		end)
+
+		task.wait(CONFIG.PinDuration)
+
+		pcall(function()
+			if root and root.Parent then root.Anchored = false end
+			if hum and hum.Parent then hum.AutoRotate = oldAutoRotate end
+			if ring and ring.Parent then ring:Destroy() end
+		end)
+		FtapBusy = false
+	end)
+end
+
+-- =================== DOI MUC TIEU (BO QUA TAM THOI, FALLBACK VE MUC TIEU CU) ===================
+local function pickNewLockedPlayer(ignoreSkipped)
+	Camera = Workspace.CurrentCamera
+	if not Camera then return nil end
+
+	local vp = Camera.ViewportSize
+	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+	local originPos = Camera.CFrame.Position
+
+	local bestPlr = nil
+	local bestDist = CONFIG.FOV
+	local fallbackPlr = nil
+	local fallbackDist = CONFIG.FOV
+
+	for _, plr in ipairs(Players:GetPlayers()) do
+		local part = getHeadPart(plr)
+		if part and (part.Position - originPos).Magnitude <= CONFIG.MaxDistance then
+			local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+			if onScreen and screenPos.Z > 0 then
+				local dist2D = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+				if dist2D <= CONFIG.FOV and isVisible(part, originPos) then
+					if dist2D <= fallbackDist then
+						fallbackDist = dist2D
+						fallbackPlr = plr
+					end
+					if not (ignoreSkipped and isSkippedTarget(plr)) and dist2D <= bestDist then
+						bestDist = dist2D
+						bestPlr = plr
+					end
+				end
+			end
+		end
+	end
+
+	return bestPlr or fallbackPlr
+end
+
+SwitchTargetBtn.MouseButton1Click:Connect(function()
+	local prev = LockedPlayer
+	if prev then
+		SkippedTargets[prev] = os.clock() + CONFIG.SkipCooldown
+	end
+	local nextPlr = pickNewLockedPlayer(true)
+	if nextPlr and nextPlr ~= prev then
+		LockedPlayer = nextPlr
+	else
+		-- Neu khong co muc tieu khac hop le -> xoa skip de aim tiep muc tieu cu
+		if prev then
+			SkippedTargets[prev] = nil
+		end
+		LockedPlayer = prev or pickNewLockedPlayer(false)
+	end
+end)
+
 UnaimBtn.MouseButton1Click:Connect(function()
 	LockSuspended = not LockSuspended
 	if LockSuspended then
@@ -509,10 +780,18 @@ TextureBtn.MouseButton1Click:Connect(function()
 	refreshToggles()
 end)
 
+FtapBtn.MouseButton1Click:Connect(function()
+	CONFIG.ConDauDurtMeChongEnabled = not CONFIG.ConDauDurtMeChongEnabled
+	refreshToggles()
+end)
+
 UserInputService.InputBegan:Connect(function(input, gp)
 	if gp then return end
 	if input.UserInputType == Enum.UserInputType.MouseButton2 then
 		AimingHold = true
+	end
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		triggerConDauDurtMeChong()
 	end
 end)
 UserInputService.InputEnded:Connect(function(input)
@@ -521,7 +800,7 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
--- =================== AIM QUAY CA NHAN VAT + SUNG ===================
+-- =================== AIM QUAY CA NHAN VAT + SUNG (1 VONG LAP CHUAN) ===================
 local LOCK_BIND_NAME = "NoxassHardPinBind"
 local SavedAutoRotate = nil
 
@@ -551,19 +830,27 @@ local function pinCharacterAndGunToTarget(targetPos)
 
 	local root = char:FindFirstChild("HumanoidRootPart")
 	if root and root:IsA("BasePart") then
-		local toTargetXZ = Vector3.new(targetPos.X - root.Position.X, 0, targetPos.Z - root.Position.Z)
-		if toTargetXZ.Magnitude > 0.05 then
-			root.CFrame = CFrame.lookAt(root.Position, root.Position + toTargetXZ.Unit)
+		local camPos = Camera and Camera.CFrame.Position or root.Position
+		local aimDirXZ = Vector3.new(targetPos.X - camPos.X, 0, targetPos.Z - camPos.Z)
+		if aimDirXZ.Magnitude < 0.05 then
+			aimDirXZ = Vector3.new(targetPos.X - root.Position.X, 0, targetPos.Z - root.Position.Z)
+		end
+		if aimDirXZ.Magnitude > 0.05 then
+			local targetYaw = math.atan2(-aimDirXZ.X, -aimDirXZ.Z)
+			local pos = root.Position
+			root.CFrame = CFrame.new(pos) * CFrame.Angles(0, targetYaw, 0)
+			root.AssemblyAngularVelocity = Vector3.zero
 		end
 	end
 
 	local tool = char:FindFirstChildOfClass("Tool")
 	if tool then
-		local handle = tool:FindFirstChild("Handle")
-		if handle and handle:IsA("BasePart") and not handle.Anchored then
-			pcall(function()
-				handle.AssemblyAngularVelocity = Vector3.zero
-			end)
+		for _, d in ipairs(tool:GetDescendants()) do
+			if d:IsA("BasePart") and not d.Anchored then
+				pcall(function()
+					d.AssemblyAngularVelocity = Vector3.zero
+				end)
+			end
 		end
 	end
 end
@@ -592,40 +879,10 @@ local function getLockedHeadStrict(plr)
 	return (root and root:IsA("BasePart")) and root or nil
 end
 
-local function pickNewLockedPlayer()
-	Camera = Workspace.CurrentCamera
-	if not Camera then return nil end
-
-	local vp = Camera.ViewportSize
-	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
-	local originPos = Camera.CFrame.Position
-
-	local bestPlr = nil
-	local bestDist = CONFIG.FOV
-
-	for _, plr in ipairs(Players:GetPlayers()) do
-		local part = getHeadPart(plr)
-		if part and (part.Position - originPos).Magnitude <= CONFIG.MaxDistance then
-			local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
-			if onScreen and screenPos.Z > 0 then
-				local dist2D = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
-				if dist2D <= bestDist and isVisible(part, originPos) then
-					bestDist = dist2D
-					bestPlr = plr
-				end
-			end
-		end
-	end
-
-	return bestPlr
-end
-
 local espAccum = 0
-local lastLockedHead = nil
-
 pcall(function() RunService:UnbindFromRenderStep(LOCK_BIND_NAME) end)
 
-RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt)
+RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 2, function(dt)
 	Camera = Workspace.CurrentCamera
 	if not Camera then return end
 
@@ -643,34 +900,25 @@ RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1
 
 	local shouldAim = CONFIG.AimbotEnabled and (not LockSuspended) and (UserInputService.TouchEnabled or AimingHold)
 	if not shouldAim then
-		lastLockedHead = nil
 		setCharacterAutoRotate(true)
 		return
 	end
 
 	local lockedHead = getLockedHeadStrict(LockedPlayer)
-	if not lockedHead then
-		LockedPlayer = pickNewLockedPlayer()
+	if not lockedHead or isSkippedTarget(LockedPlayer) then
+		LockedPlayer = pickNewLockedPlayer(true)
 		lockedHead = getLockedHeadStrict(LockedPlayer)
 	end
 
-	lastLockedHead = lockedHead
 	if lockedHead then
 		setCharacterAutoRotate(false)
+		local camPos = Camera.CFrame.Position
+		Camera.CameraType = Enum.CameraType.Custom
+		Camera.CFrame = CFrame.lookAt(camPos, lockedHead.Position)
 		pinCharacterAndGunToTarget(lockedHead.Position)
-		Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, lockedHead.Position)
 	else
 		setCharacterAutoRotate(true)
 	end
-end)
-
-RunService.RenderStepped:Connect(function()
-	if not lastLockedHead or not CONFIG.AimbotEnabled or LockSuspended then return end
-	if not (UserInputService.TouchEnabled or AimingHold) then return end
-	Camera = Workspace.CurrentCamera
-	if not Camera then return end
-	pinCharacterAndGunToTarget(lastLockedHead.Position)
-	Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, lastLockedHead.Position)
 end)
 
 refreshToggles()
