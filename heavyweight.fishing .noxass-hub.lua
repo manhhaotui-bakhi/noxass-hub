@@ -1,5 +1,4 @@
-
--- Noxass Hub (3 Scripts + Triangle Launchers + Full Close + Lag/Move/Toggle Fix)
+-- Noxass Hub (3 Scripts + Triangle Launchers + Full Close + Low-Lag Cast & Soft Green Spam + Fish OFF On Open)
 -- Dán thay toàn bộ script cũ (không rút gọn)
 
 local Players = game:GetService("Players")
@@ -30,15 +29,18 @@ local HubConfig = {
 	FtapAuraRadius = 22,
 	FtapPower = 180,
 
-	-- Heavy Fish (giữ nguyên logic từ bản trước + tối ưu cache & chống kẹt)
-	FishMode = 1, -- 1: Spam/PD giữ giữa xanh | 2: Cố định xanh vào lá
+	-- Heavy Fish (quăng cần bằng cách giữ -> thả, rồi spam từ từ giữ trong vùng xanh lá, tránh vùng đỏ)
+	FishMode = 1, -- 1: Spam từ từ giữ giữa xanh | 2: Cố định xanh vào lá
 	FishEnabled = false,
 	FishAutoCast = true,
-	FishSpamInterval = 0.055,
-	FishDeadzone = 0.03,
-	FishKp = 1.6,
-	FishKd = 0.35,
+	FishCastHoldTime = 0.55, -- Giữ nút câu lúc đầu để quăng cần
+	FishSpamInterval = 0.14, -- Spam từ từ (giây) để không vọt qua vùng đỏ
+	FishSpamHoldTime = 0.055, -- Nhịp giữ ngắn khi spam
+	FishDeadzone = 0.04,
+	FishKp = 1.15,
+	FishKd = 0.45,
 	FishLockSmoothness = 1.0,
+	FishLoopDelay = 0.045, -- Giảm lag (nhịp loop chính)
 }
 
 -- Dọn UI cũ nếu re-execute
@@ -130,7 +132,6 @@ local function looksBlue(c)
 	return (c.B > 0.55 and c.B > c.R * 1.35) or colorDist(c, Color3.fromRGB(40, 170, 255)) < 0.32
 end
 
--- Cache UI để không quét GetDescendants mỗi frame (chống lag + không khóa di chuyển)
 local cachedCastBtn = nil
 local cachedGreenBar = nil
 local cachedBlueBar = nil
@@ -162,7 +163,7 @@ local function findCastButton(force)
 end
 
 local function findFishingBars(now, force)
-	if not force and (now - lastScanTick) < 0.35 then
+	if not force and (now - lastScanTick) < 0.65 then
 		if cachedGreenBar and cachedBlueBar and cachedGreenBar.Parent and cachedBlueBar.Parent and cachedGreenBar.Visible and cachedBlueBar.Visible then
 			return cachedGreenBar, cachedBlueBar, cachedContainer
 		end
@@ -211,6 +212,7 @@ local function findFishingBars(now, force)
 end
 
 local isHolding = false
+local isCasting = false
 local lastSpamTick = 0
 local lastCastTick = 0
 local prevError = 0
@@ -241,6 +243,7 @@ local function resetFishState()
 	lastSpamTick = 0
 	lastCastTick = 0
 	lastScanTick = 0
+	isCasting = false
 	cachedCastBtn = nil
 	cachedGreenBar = nil
 	cachedBlueBar = nil
@@ -268,18 +271,36 @@ local function scheduleRelease(delaySec, modeCheck)
 	end)
 end
 
-local function tapCastButton()
+-- Giữ nút câu lúc đầu để quăng cần, rồi thả ra chờ cá cắn
+local function holdToCastRod()
+	if isCasting then return end
+	isCasting = true
+	holdToken += 1
+	local token = holdToken
+
 	local btn = findCastButton(true)
 	if btn then
 		pcall(function()
-			if firesignal then
-				firesignal(btn.Activated)
-				firesignal(btn.MouseButton1Click)
-			end
+			if firesignal then firesignal(btn.MouseButton1Down) end
 		end)
 	end
 	setHoldState(true)
-	scheduleRelease(0.05, nil)
+
+	task.delay(HubConfig.FishCastHoldTime, function()
+		if token == holdToken then
+			setHoldState(false)
+			if btn then
+				pcall(function()
+					if firesignal then
+						firesignal(btn.MouseButton1Up)
+						firesignal(btn.Activated)
+						firesignal(btn.MouseButton1Click)
+					end
+				end)
+			end
+		end
+		isCasting = false
+	end)
 end
 
 local function lockBlueIntoGreen(greenBar, blueBar)
@@ -459,7 +480,8 @@ local function launchScriptFromMenu(scriptKey)
 	elseif scriptKey == "FTAP" then
 		HubConfig.FtapAutoGrab = true
 	elseif scriptKey == "HeavyFish" then
-		HubConfig.FishEnabled = true
+		-- Mới bật script Heavy Fish thì auto câu luôn là OFF
+		HubConfig.FishEnabled = false
 	end
 
 	HubConfig.MenuOpen = false
@@ -565,82 +587,114 @@ MiniAction2.MouseButton1Click:Connect(function()
 	refreshMiniUI()
 end)
 
--- ==================== VÒNG LẶP CHÍNH ====================
+-- ==================== VÒNG LẶP CHÍNH (GIẢM LAG + CHỐNG VỌT VÙNG ĐỎ) ====================
 local lastDt = os.clock()
 local lastFtapTick = 0
+local alive = true
 
+HubGui.Destroying:Connect(function()
+	alive = false
+end)
+
+-- Mode 2 khóa UI nhẹ ở RenderStepped (chỉ chạy khi bật Mode 2)
 RunService.RenderStepped:Connect(function()
-	local now = os.clock()
-	local dt = math.clamp(now - lastDt, 0.001, 0.1)
-	lastDt = now
+	if not alive then return end
 	Camera = Workspace.CurrentCamera
 
-	-- Aimbot
-	if FovCircle and Camera then
-		FovCircle.Visible = HubConfig.AimEnabled
-		FovCircle.Radius = HubConfig.AimFOV
-		FovCircle.Position = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
-	end
 	if HubConfig.AimEnabled and Camera then
+		if FovCircle then
+			FovCircle.Visible = true
+			FovCircle.Radius = HubConfig.AimFOV
+			FovCircle.Position = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
+		end
 		local target = getClosestTarget()
 		if target then
 			local curCF = Camera.CFrame
 			local goalCF = CFrame.lookAt(curCF.Position, target.Position)
 			Camera.CFrame = curCF:Lerp(goalCF, math.clamp(HubConfig.AimSmooth, 0.02, 1))
 		end
+	elseif FovCircle then
+		FovCircle.Visible = false
 	end
 
-	-- FTAP
-	if HubConfig.FtapAutoGrab and (now - lastFtapTick) >= 0.35 then
-		lastFtapTick = now
-		flingNearbyParts()
-	end
-
-	-- Heavy Fish
-	if HubConfig.FishEnabled then
-		local greenBar, blueBar, container = findFishingBars(now, false)
-		if not greenBar or not blueBar then
-			if isHolding then setHoldState(false) end
-			if HubConfig.FishAutoCast and (now - lastCastTick) > 1.6 then
-				lastCastTick = now
-				tapCastButton()
-			end
-		elseif HubConfig.FishMode == 2 then
+	if HubConfig.FishEnabled and HubConfig.FishMode == 2 then
+		local greenBar, blueBar = findFishingBars(os.clock(), false)
+		if greenBar and blueBar then
 			lockBlueIntoGreen(greenBar, blueBar)
-			if (now - lastSpamTick) >= (HubConfig.FishSpamInterval * 2.5) then
-				lastSpamTick = now
-				setHoldState(true)
-				scheduleRelease(0.03, 2)
-			end
-		else
-			local gPos, gSize = greenBar.AbsolutePosition, greenBar.AbsoluteSize
-			local bPos, bSize = blueBar.AbsolutePosition, blueBar.AbsoluteSize
-			local horizontal = gSize.X >= gSize.Y
-			local gCenter = horizontal and (gPos.X + gSize.X * 0.5) or (gPos.Y + gSize.Y * 0.5)
-			local bCenter = horizontal and (bPos.X + bSize.X * 0.5) or (bPos.Y + bSize.Y * 0.5)
-			local span = math.max(1, horizontal and (container and container.AbsoluteSize.X or gSize.X * 3) or (container and container.AbsoluteSize.Y or gSize.Y * 3))
+		end
+	end
+end)
 
-			local errorNorm = (gCenter - bCenter) / span
-			local derivative = (errorNorm - prevError) / dt
-			prevError = errorNorm
-			local command = (errorNorm * HubConfig.FishKp) + (derivative * HubConfig.FishKd)
+-- Loop nặng tách ra task.spawn để giảm lag & giữ di chuyển mượt
+task.spawn(function()
+	while alive do
+		local now = os.clock()
+		local dt = math.clamp(now - lastDt, 0.001, 0.25)
+		lastDt = now
 
-			if math.abs(errorNorm) <= HubConfig.FishDeadzone and math.abs(derivative) < 0.15 then
-				if (now - lastSpamTick) >= HubConfig.FishSpamInterval then
-					lastSpamTick = now
-					setHoldState(not isHolding)
+		-- FTAP
+		if HubConfig.FtapAutoGrab and (now - lastFtapTick) >= 0.45 then
+			lastFtapTick = now
+			flingNearbyParts()
+		end
+
+		-- Heavy Fish
+		if HubConfig.FishEnabled then
+			local greenBar, blueBar, container = findFishingBars(now, false)
+			if not greenBar or not blueBar then
+				if isHolding and not isCasting then setHoldState(false) end
+				if HubConfig.FishAutoCast and (not isCasting) and (now - lastCastTick) > 2.4 then
+					lastCastTick = now
+					holdToCastRod()
 				end
-			elseif command > 0.02 then
-				setHoldState(true)
-				if (now - lastSpamTick) >= (HubConfig.FishSpamInterval * 0.6) then
+			elseif HubConfig.FishMode == 2 then
+				if (now - lastSpamTick) >= (HubConfig.FishSpamInterval * 2.2) then
 					lastSpamTick = now
-					scheduleRelease(0.035, 1)
+					setHoldState(true)
+					scheduleRelease(0.03, 2)
 				end
 			else
-				setHoldState(false)
+				-- Mode 1: Spam từ từ giữ thanh xanh dương nằm gọn trong vùng xanh lá (tránh vọt qua vùng đỏ)
+				local gPos, gSize = greenBar.AbsolutePosition, greenBar.AbsoluteSize
+				local bPos, bSize = blueBar.AbsolutePosition, blueBar.AbsoluteSize
+				local horizontal = gSize.X >= gSize.Y
+
+				local gStart = horizontal and gPos.X or gPos.Y
+				local gEnd = gStart + (horizontal and gSize.X or gSize.Y)
+				local gCenter = (gStart + gEnd) * 0.5
+				local bCenter = horizontal and (bPos.X + bSize.X * 0.5) or (bPos.Y + bSize.Y * 0.5)
+				local span = math.max(1, horizontal and (container and container.AbsoluteSize.X or gSize.X * 3) or (container and container.AbsoluteSize.Y or gSize.Y * 3))
+
+				-- Ngưỡng an toàn: sát mép trên/phải vùng xanh lá thì thả hẳn để không lọt vùng đỏ
+				local nearTopEdge = (horizontal and (bCenter > gEnd - gSize.X * 0.22)) or ((not horizontal) and (bCenter < gStart + gSize.Y * 0.22))
+
+				local errorNorm = (gCenter - bCenter) / span
+				local derivative = (errorNorm - prevError) / dt
+				prevError = errorNorm
+				local command = (errorNorm * HubConfig.FishKp) + (derivative * HubConfig.FishKd)
+
+				if nearTopEdge then
+					setHoldState(false)
+				elseif math.abs(errorNorm) <= HubConfig.FishDeadzone and math.abs(derivative) < 0.12 then
+					if (now - lastSpamTick) >= HubConfig.FishSpamInterval then
+						lastSpamTick = now
+						setHoldState(true)
+						scheduleRelease(HubConfig.FishSpamHoldTime * 0.7, 1)
+					end
+				elseif command > 0.03 then
+					if (now - lastSpamTick) >= HubConfig.FishSpamInterval then
+						lastSpamTick = now
+						setHoldState(true)
+						scheduleRelease(HubConfig.FishSpamHoldTime, 1)
+					end
+				else
+					setHoldState(false)
+				end
 			end
+		elseif isHolding and not isCasting then
+			setHoldState(false)
 		end
-	elseif isHolding then
-		setHoldState(false)
+
+		task.wait(HubConfig.FishLoopDelay)
 	end
 end)
