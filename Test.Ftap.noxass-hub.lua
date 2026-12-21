@@ -17,9 +17,19 @@ end
 -- =================== CAU HINH ===================
 local CONFIG = {
 	LogoSize = 46,
+	OrbitRadius = 17.5,
+	OrbitHeightOffset = 10.8,
+	OrbitSpeed = 1.85,
+	HeadOrbitRadius = 12.5,
+	HeadOrbitHeight = 7.5,
+	HeadOrbitSpeed = 1.85,
 	DefaultMaxBombs = 100,
+	PullForce = 380,
+	AvoidRadius = 7.2,
+	AvoidPushSpeed = 18,
 	CatchHandRadius = 12,
-	GrabScanInterval = 0.25,
+	GrabScanInterval = 0.22,
+	EspRefreshInterval = 0.85,
 	-- Phao quy dao test
 	OrbitalMinBombs = 3,
 	DefaultUfoHeight = 140,
@@ -41,17 +51,24 @@ local CONFIG = {
 		TextMain = Color3.fromRGB(242, 245, 248),
 		TextSub = Color3.fromRGB(165, 172, 182),
 		ActiveGray = Color3.fromRGB(88, 128, 96),
+		PinkEsp = Color3.fromRGB(255, 105, 180),
 	}
 }
 
 -- =================== TRANG THAI ===================
 local State = {
 	MenuOpen = false,
+	NapBomActive = false,
+	EspBombActive = false,
 	OrbitalRunning = false,
 }
 
 local Bombs = {}
+local OrbitAngle = 0
 local ActiveConnections = {}
+local EspFolder = Instance.new("Folder")
+EspFolder.Name = "NoxassBombEspFolder"
+EspFolder.Parent = CoreGui
 
 -- Bien Phao quy dao test
 local OrbitalGroundPos = nil
@@ -179,6 +196,82 @@ local function resolveProjectilePart(obj, allowHeldInChar)
 	return nil
 end
 
+-- =================== ESP BOM VIEN HONG ===================
+local function clearEspVisuals()
+	for _, child in ipairs(EspFolder:GetChildren()) do
+		pcall(function() child:Destroy() end)
+	end
+end
+
+local function scanAllProjectilesForEsp()
+	local found = {}
+	local seen = {}
+
+	local function pushPart(p)
+		if p and p:IsA("BasePart") and not p.Anchored and not seen[p] then
+			seen[p] = true
+			table.insert(found, p)
+		end
+	end
+
+	local function checkContainer(container)
+		if not container then return end
+		for _, obj in ipairs(container:GetChildren()) do
+			local p = resolveProjectilePart(obj, false)
+			if p then
+				pushPart(p)
+			elseif obj:IsA("Model") or obj:IsA("Folder") then
+				for _, child in ipairs(obj:GetChildren()) do
+					local cp = resolveProjectilePart(child, false)
+					if cp then
+						pushPart(cp)
+					end
+				end
+			end
+		end
+	end
+
+	for _, folderName in ipairs({ "Bombs", "Rockets", "Missiles", "Campfires", "Active", "Items" }) do
+		checkContainer(Workspace:FindFirstChild(folderName))
+	end
+	checkContainer(Workspace)
+	return found
+end
+
+local function refreshEspPinkBorders()
+	clearEspVisuals()
+	if not State.EspBombActive then return end
+
+	for idx, part in ipairs(scanAllProjectilesForEsp()) do
+		if part and part.Parent then
+			pcall(function()
+				local adorneeTarget = (part.Parent and (part.Parent:IsA("Model") or part.Parent:IsA("Tool"))) and part.Parent or part
+				local hl = Instance.new("Highlight")
+				hl.Name = "NoxassPinkEsp_" .. tostring(idx)
+				hl.Adornee = adorneeTarget
+				hl.FillColor = CONFIG.Theme.PinkEsp
+				hl.FillTransparency = 0.65
+				hl.OutlineColor = CONFIG.Theme.PinkEsp
+				hl.OutlineTransparency = 0
+				hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+				hl.Parent = EspFolder
+			end)
+		end
+	end
+end
+
+local function toggleEspBomb()
+	State.EspBombActive = not State.EspBombActive
+	if State.EspBombActive then
+		refreshEspPinkBorders()
+		notify("noxass hub", "Bật ESP bom viền hồng!", 2.5)
+	else
+		clearEspVisuals()
+		notify("noxass hub", "Tắt ESP bom.", 2.5)
+	end
+end
+
+-- =================== QUAN LY & NAP BOM ===================
 local function getBombEntry(part)
 	for _, entry in ipairs(Bombs) do
 		if entry.part == part then return entry end
@@ -186,59 +279,104 @@ local function getBombEntry(part)
 	return nil
 end
 
-local function addBomb(part)
+local function addBomb(part, headOrbit)
 	if not part or not part.Parent or isIgnoredWorldPart(part) or part.Anchored then return nil end
-	if getBombEntry(part) then return getBombEntry(part) end
+	local existing = getBombEntry(part)
+	if existing then
+		if headOrbit then
+			existing.headOrbit = true
+		end
+		return existing
+	end
 	if #Bombs >= CONFIG.DefaultMaxBombs then return nil end
 	local entry = {
 		part = part,
+		headOrbit = headOrbit and true or false,
+		headAngle = (#Bombs + 1) * 1.2,
+		captureGrace = 0.25,
 		ring = 1,
 		angle = 0,
 		radius = 0,
-		mode = "idle",
+		mode = "orbit",
 		strikeTimer = 0,
 	}
 	table.insert(Bombs, entry)
 	return entry
 end
 
-local function scanNearbyBombs()
+local function getGrabbedBombsOnly()
 	local char, root, head = getCharacterParts()
-	if not char then return {} end
-	local found = {}
+	local found, seen = {}, {}
+	if not char then return found end
 
-	for _, item in ipairs(char:GetChildren()) do
-		local p = resolveProjectilePart(item, true)
-		if p then table.insert(found, addBomb(p)) end
+	local function push(p)
+		if p and not seen[p] then
+			seen[p] = true
+			table.insert(found, p)
+		end
 	end
 
-	local anchorPos = (head and head.Position) or (root and root.Position)
-	if anchorPos then
+	for _, item in ipairs(char:GetChildren()) do
+		local resolved = resolveProjectilePart(item, true)
+		if resolved then push(resolved)
+		elseif item:IsA("Tool") then
+			for _, child in ipairs(item:GetChildren()) do
+				local p = resolveProjectilePart(child, true)
+				if p then push(p) end
+			end
+		end
+	end
+
+	local rightHand = char:FindFirstChild("RightHand") or char:FindFirstChild("Right Arm")
+	local leftHand = char:FindFirstChild("LeftHand") or char:FindFirstChild("Left Arm")
+	local handPos = (rightHand and rightHand.Position) or (leftHand and leftHand.Position) or (head and head.Position) or (root and root.Position)
+
+	if handPos then
 		for _, obj in ipairs(Workspace:GetChildren()) do
 			local p = resolveProjectilePart(obj, false)
-			if p and (p.Position - anchorPos).Magnitude <= CONFIG.CatchHandRadius * 3 then
-				table.insert(found, addBomb(p))
+			if p and (p.Position - handPos).Magnitude <= CONFIG.CatchHandRadius then push(p)
 			elseif obj:IsA("Model") or obj:IsA("Folder") then
-				for _, ch in ipairs(obj:GetChildren()) do
-					local cp = resolveProjectilePart(ch, false)
-					if cp and (cp.Position - anchorPos).Magnitude <= CONFIG.CatchHandRadius * 3 then
-						table.insert(found, addBomb(cp))
-					end
+				for _, child in ipairs(obj:GetChildren()) do
+					local cp = resolveProjectilePart(child, false)
+					if cp and (cp.Position - handPos).Magnitude <= CONFIG.CatchHandRadius then push(cp) end
 				end
 			end
 		end
 	end
 
-	local valid = {}
-	for i = #Bombs, 1, -1 do
-		local e = Bombs[i]
-		if not e.part or not e.part.Parent or e.part.Anchored then
-			table.remove(Bombs, i)
-		else
-			table.insert(valid, e)
-		end
+	return found
+end
+
+local function moveBombSmooth(part, targetPos, maxSpeed, dodgeVec, gentleCapture)
+	if not part or not part.Parent or part.Anchored then return end
+	local toTarget = targetPos - part.Position
+	local dist = toTarget.Magnitude
+	local desiredVel = Vector3.zero
+	if dist > 0.35 then
+		local capSpeed = gentleCapture and math.min(maxSpeed, 70) or math.min(maxSpeed, 180)
+		local dampSpeed = math.clamp(dist * (gentleCapture and 4.8 or 8.5), 10, capSpeed)
+		desiredVel = toTarget.Unit * dampSpeed
 	end
-	return valid
+	if dodgeVec and dodgeVec.Magnitude > 0.01 then
+		desiredVel = desiredVel + (dodgeVec.Unit * (gentleCapture and 6 or CONFIG.AvoidPushSpeed))
+	end
+	pcall(function()
+		local alpha = gentleCapture and 0.25 or 0.45
+		part.AssemblyLinearVelocity = part.AssemblyLinearVelocity:Lerp(desiredVel, alpha)
+		part.AssemblyAngularVelocity = part.AssemblyAngularVelocity:Lerp(Vector3.zero, alpha)
+	end)
+end
+
+local function toggleNapBom()
+	State.NapBomActive = not State.NapBomActive
+	if State.NapBomActive then
+		for _, b in ipairs(getGrabbedBombsOnly()) do
+			addBomb(b, true)
+		end
+		notify("noxass hub", "Bật Nạp bom!", 2.5)
+	else
+		notify("noxass hub", "Tắt Nạp bom.", 2.5)
+	end
 end
 
 -- =================== DO CAO UFO & TAM DUONG NGAM ===================
@@ -306,7 +444,6 @@ end
 local function assignBombRings(list)
 	local count = #list
 	if count >= 5 then
-		-- 1 qua trung tam (ring 1), 3 qua vong 2 (ring 2), con lai vong 3 (ring 3)
 		list[1].ring = 1
 		list[1].radius = 0
 		list[1].angle = 0
@@ -327,7 +464,6 @@ local function assignBombRings(list)
 			list[i].angle = (idx / ring3Count) * math.pi * 2
 		end
 	else
-		-- 3 - 4 qua: 1 qua trung tam, con lai vong ngoai
 		list[1].ring = 1
 		list[1].radius = 0
 		list[1].angle = 0
@@ -348,9 +484,14 @@ local function actionPhaoQuyDaoTest()
 		return
 	end
 
-	local list = scanNearbyBombs()
+	local list = {}
+	for _, entry in ipairs(Bombs) do
+		if entry.part and entry.part.Parent and not entry.part.Anchored then
+			table.insert(list, entry)
+		end
+	end
 	if #list < CONFIG.OrbitalMinBombs then
-		notify("noxass hub", "Cần ít nhất 3 bom để chạy Pháo quỹ đạo!", 2.5)
+		notify("noxass hub", "Cần nạp ít nhất 3 bom trước khi chạy Pháo quỹ đạo!", 2.5)
 		return
 	end
 
@@ -372,6 +513,7 @@ local function actionPhaoQuyDaoTest()
 	assignBombRings(list)
 
 	for _, entry in ipairs(list) do
+		entry.headOrbit = false
 		entry.mode = "falling"
 		entry.strikeTimer = 0
 		local startOffset = Vector3.new(
@@ -550,31 +692,83 @@ Layout.FillDirection = Enum.FillDirection.Vertical
 Layout.SortOrder = Enum.SortOrder.LayoutOrder
 Layout.Parent = ListHolder
 
-local btnOrbital = Instance.new("TextButton")
-btnOrbital.LayoutOrder = 1
-btnOrbital.Size = UDim2.new(1, 0, 0, 35)
-btnOrbital.BackgroundColor3 = CONFIG.Theme.BgCard
-btnOrbital.BackgroundTransparency = 0
-btnOrbital.Text = ""
-btnOrbital.AutoButtonColor = false
-btnOrbital.Parent = ListHolder
-addCorner(btnOrbital, 10)
-addStroke(btnOrbital, 1.4, true)
+local refreshCallbacks = {}
 
-local btnOrbitalLabel = Instance.new("TextLabel")
-btnOrbitalLabel.Size = UDim2.new(1, -20, 1, 0)
-btnOrbitalLabel.Position = UDim2.new(0, 12, 0, 0)
-btnOrbitalLabel.BackgroundTransparency = 1
-btnOrbitalLabel.Text = "Pháo quỹ đạo"
-btnOrbitalLabel.TextColor3 = CONFIG.Theme.TextMain
-btnOrbitalLabel.TextSize = 13
-btnOrbitalLabel.Font = Enum.Font.GothamSemibold
-btnOrbitalLabel.TextXAlignment = Enum.TextXAlignment.Left
-btnOrbitalLabel.Parent = btnOrbital
+local function makeButton(order, text, isToggle, getActiveFn, onClickFn)
+	local btn = Instance.new("TextButton")
+	btn.LayoutOrder = order
+	btn.Size = UDim2.new(1, 0, 0, 35)
+	btn.BackgroundColor3 = CONFIG.Theme.BgBtn
+	btn.BackgroundTransparency = 0
+	btn.Text = ""
+	btn.AutoButtonColor = false
+	btn.Parent = ListHolder
+	addCorner(btn, 10)
+	local stroke = addStroke(btn, 1.3, false)
 
-btnOrbital.MouseButton1Click:Connect(function()
-	actionPhaoQuyDaoTest()
-end)
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(isToggle and 0.72 or 1, -20, 1, 0)
+	label.Position = UDim2.new(0, 12, 0, 0)
+	label.BackgroundTransparency = 1
+	label.Text = text
+	label.TextColor3 = CONFIG.Theme.TextMain
+	label.TextTransparency = 0
+	label.TextSize = 13
+	label.Font = Enum.Font.GothamSemibold
+	label.TextXAlignment = Enum.TextXAlignment.Left
+	label.Parent = btn
+
+	local badge
+	if isToggle then
+		badge = Instance.new("TextLabel")
+		badge.Size = UDim2.new(0.24, -8, 1, 0)
+		badge.Position = UDim2.new(0.74, 0, 0, 0)
+		badge.BackgroundTransparency = 1
+		badge.Text = "OFF"
+		badge.TextColor3 = CONFIG.Theme.TextSub
+		badge.TextTransparency = 0
+		badge.TextSize = 12
+		badge.Font = Enum.Font.GothamBold
+		badge.TextXAlignment = Enum.TextXAlignment.Right
+		badge.Parent = btn
+	end
+
+	local function refresh()
+		if isToggle and getActiveFn then
+			local active = getActiveFn()
+			if active then
+				btn.BackgroundColor3 = CONFIG.Theme.ActiveGray
+				badge.Text = "ON"
+				badge.TextColor3 = CONFIG.Theme.TextMain
+				stroke.Color = CONFIG.Theme.BorderLightGray
+				stroke.Thickness = 1.6
+			else
+				btn.BackgroundColor3 = CONFIG.Theme.BgBtn
+				badge.Text = "OFF"
+				badge.TextColor3 = CONFIG.Theme.TextSub
+				stroke.Color = CONFIG.Theme.BorderGray
+				stroke.Thickness = 1.3
+			end
+		else
+			btn.BackgroundColor3 = CONFIG.Theme.BgCard
+			stroke.Color = CONFIG.Theme.BorderLightGray
+			stroke.Thickness = 1.4
+		end
+	end
+
+	btn.MouseButton1Click:Connect(function()
+		onClickFn()
+		for _, fn in ipairs(refreshCallbacks) do fn() end
+	end)
+
+	table.insert(refreshCallbacks, refresh)
+	refresh()
+	return refresh
+end
+
+makeButton(1, "Nạp bom", true, function() return State.NapBomActive end, toggleNapBom)
+makeButton(2, "ESP bom", true, function() return State.EspBombActive end, toggleEspBomb)
+makeButton(3, "Pháo quỹ đạo", false, nil, actionPhaoQuyDaoTest)
 
 LogoButton.MouseButton1Click:Connect(function()
 	State.MenuOpen = not State.MenuOpen
@@ -587,91 +781,148 @@ CloseBtn.MouseButton1Click:Connect(function()
 end)
 
 -- =================== VONG LAP CHINH ===================
-local scanAccum = 0
+local grabScanAccum = 0
+local espScanAccum = 0
 
 trackConnection(RunService.Heartbeat:Connect(function(dt)
-	scanAccum += dt
-	if scanAccum >= CONFIG.GrabScanInterval then
-		scanAccum = 0
-		scanNearbyBombs()
+	local char, root, head = getCharacterParts()
+	if not char or (not root and not head) then return end
+
+	local rootPos = (root and root.Position) or head.Position
+	local headPos = (head and head.Position) or (rootPos + Vector3.new(0, 2.2, 0))
+
+	if State.EspBombActive then
+		espScanAccum += dt
+		if espScanAccum >= CONFIG.EspRefreshInterval then
+			espScanAccum = 0
+			refreshEspPinkBorders()
+		end
 	end
 
-	if not State.OrbitalRunning or not OrbitalGroundPos then return end
-
-	OrbitalTimer += dt
-	local heightAboveGround = math.max(0, (OrbitalSpawnPos and OrbitalSpawnPos.Y or (OrbitalGroundPos.Y + OrbitalUfoHeight)) - (CONFIG.FallSpeed * OrbitalTimer) - OrbitalGroundPos.Y)
-	local spreadRatio = math.clamp(1 - (heightAboveGround / math.max(OrbitalUfoHeight, 1)), 0, 1)
-	local strikeThreshold = OrbitalCharHeight * CONFIG.StrikeTriggerMultiplier
-
-	if OrbitalPhase == "falling" and heightAboveGround <= strikeThreshold then
-		OrbitalPhase = "striking"
-		for _, entry in ipairs(Bombs) do
-			if entry.part and entry.part.Parent and not entry.part.Anchored then
-				entry.mode = "striking"
-				entry.strikeTimer = 0
+	grabScanAccum += dt
+	if State.NapBomActive and grabScanAccum >= CONFIG.GrabScanInterval then
+		grabScanAccum = 0
+		for _, b in ipairs(getGrabbedBombsOnly()) do
+			if not getBombEntry(b) then
+				addBomb(b, true)
 			end
 		end
 	end
 
-	local activeCount = 0
-	for i = #Bombs, 1, -1 do
+	if State.OrbitalRunning and OrbitalGroundPos then
+		OrbitalTimer += dt
+		local heightAboveGround = math.max(0, (OrbitalSpawnPos and OrbitalSpawnPos.Y or (OrbitalGroundPos.Y + OrbitalUfoHeight)) - (CONFIG.FallSpeed * OrbitalTimer) - OrbitalGroundPos.Y)
+		local spreadRatio = math.clamp(1 - (heightAboveGround / math.max(OrbitalUfoHeight, 1)), 0, 1)
+		local strikeThreshold = OrbitalCharHeight * CONFIG.StrikeTriggerMultiplier
+
+		if OrbitalPhase == "falling" and heightAboveGround <= strikeThreshold then
+			OrbitalPhase = "striking"
+			for _, entry in ipairs(Bombs) do
+				if entry.part and entry.part.Parent and not entry.part.Anchored then
+					entry.mode = "striking"
+					entry.strikeTimer = 0
+				end
+			end
+		end
+
+		local activeCount = 0
+		for i = #Bombs, 1, -1 do
+			local entry = Bombs[i]
+			local part = entry.part
+			if not part or not part.Parent or part.Anchored then
+				table.remove(Bombs, i)
+			else
+				activeCount += 1
+				if entry.mode == "striking" then
+					entry.strikeTimer += dt
+					local toTarget = (OrbitalGroundPos + Vector3.new(0, 0.5, 0)) - part.Position
+					local dir = toTarget.Magnitude > 0.1 and toTarget.Unit or Vector3.new(0, -1, 0)
+					pcall(function()
+						part.AssemblyLinearVelocity = dir * CONFIG.StrikePower
+						part.AssemblyAngularVelocity = dir * (CONFIG.StrikePower * 0.25)
+					end)
+					if entry.strikeTimer >= CONFIG.StrikeMaxDuration or toTarget.Magnitude <= 3.0 then
+						entry.mode = "orbit"
+					end
+				elseif entry.mode == "falling" then
+					local spreadScale = math.min(entry.radius * (0.25 + spreadRatio * 1.15), CONFIG.MaxSpreadOffset)
+					local targetPos = Vector3.new(
+						OrbitalGroundPos.X + math.cos(entry.angle) * spreadScale,
+						OrbitalGroundPos.Y + heightAboveGround,
+						OrbitalGroundPos.Z + math.sin(entry.angle) * spreadScale
+					)
+					local delta = targetPos - part.Position
+					local vel = Vector3.new(
+						math.clamp(delta.X * 7, -65, 65),
+						-CONFIG.FallSpeed + math.clamp(delta.Y * 2.5, -25, 25),
+						math.clamp(delta.Z * 7, -65, 65)
+					)
+					pcall(function()
+						part.AssemblyLinearVelocity = vel
+						part.AssemblyAngularVelocity = Vector3.zero
+					end)
+				end
+			end
+		end
+
+		local finishedAll = true
+		for _, entry in ipairs(Bombs) do
+			if entry.mode == "falling" or entry.mode == "striking" then
+				finishedAll = false
+				break
+			end
+		end
+
+		if finishedAll or activeCount == 0 then
+			State.OrbitalRunning = false
+			OrbitalPhase = "idle"
+			notify("noxass hub", "Pháo quỹ đạo test đã oanh tạc xong!", 2.5)
+		end
+	end
+
+	OrbitAngle = (OrbitAngle + CONFIG.OrbitSpeed * dt) % (math.pi * 2)
+	local total = #Bombs
+	for i = total, 1, -1 do
 		local entry = Bombs[i]
 		local part = entry.part
 		if not part or not part.Parent or part.Anchored then
 			table.remove(Bombs, i)
-		else
-			activeCount += 1
-			if entry.mode == "striking" then
-				entry.strikeTimer += dt
-				local toTarget = (OrbitalGroundPos + Vector3.new(0, 0.5, 0)) - part.Position
-				local dir = toTarget.Magnitude > 0.1 and toTarget.Unit or Vector3.new(0, -1, 0)
-				pcall(function()
-					part.AssemblyLinearVelocity = dir * CONFIG.StrikePower
-					part.AssemblyAngularVelocity = dir * (CONFIG.StrikePower * 0.25)
-				end)
-				if entry.strikeTimer >= CONFIG.StrikeMaxDuration or toTarget.Magnitude <= 3.0 then
-					entry.mode = "done"
+		elseif entry.mode ~= "falling" and entry.mode ~= "striking" then
+			if entry.captureGrace and entry.captureGrace > 0 then
+				entry.captureGrace = math.max(0, entry.captureGrace - dt)
+			end
+			local gentleCapture = (entry.captureGrace and entry.captureGrace > 0) and true or false
+			local avoidVec = Vector3.zero
+			for j = 1, total do
+				if i ~= j then
+					local other = Bombs[j]
+					if other and other.part and other.part.Parent and not other.part.Anchored then
+						local diff = part.Position - other.part.Position
+						local d = diff.Magnitude
+						if d < CONFIG.AvoidRadius then
+							avoidVec += (d > 0.05 and diff.Unit or Vector3.new(1, 0.15, 0).Unit) * (((CONFIG.AvoidRadius - d) / CONFIG.AvoidRadius) * 1.15)
+						end
+					end
 				end
-			elseif entry.mode == "falling" then
-				local spreadScale = math.min(entry.radius * (0.25 + spreadRatio * 1.15), CONFIG.MaxSpreadOffset)
-				local targetPos = Vector3.new(
-					OrbitalGroundPos.X + math.cos(entry.angle) * spreadScale,
-					OrbitalGroundPos.Y + heightAboveGround,
-					OrbitalGroundPos.Z + math.sin(entry.angle) * spreadScale
-				)
-				local delta = targetPos - part.Position
-				local vel = Vector3.new(
-					math.clamp(delta.X * 7, -65, 65),
-					-CONFIG.FallSpeed + math.clamp(delta.Y * 2.5, -25, 25),
-					math.clamp(delta.Z * 7, -65, 65)
-				)
-				pcall(function()
-					part.AssemblyLinearVelocity = vel
-					part.AssemblyAngularVelocity = Vector3.zero
-				end)
+			end
+
+			if entry.headOrbit then
+				entry.headAngle = (entry.headAngle + CONFIG.HeadOrbitSpeed * dt) % (math.pi * 2)
+				moveBombSmooth(part, headPos + Vector3.new(math.cos(entry.headAngle) * CONFIG.HeadOrbitRadius, CONFIG.HeadOrbitHeight, math.sin(entry.headAngle) * CONFIG.HeadOrbitRadius), CONFIG.PullForce, avoidVec, gentleCapture)
+			else
+				local ang = OrbitAngle + (((math.pi * 2) / math.max(total, 1)) * i)
+				moveBombSmooth(part, rootPos + Vector3.new(math.cos(ang) * CONFIG.OrbitRadius, CONFIG.OrbitHeightOffset, math.sin(ang) * CONFIG.OrbitRadius), CONFIG.PullForce, avoidVec, gentleCapture)
 			end
 		end
-	end
-
-	local finishedAll = true
-	for _, entry in ipairs(Bombs) do
-		if entry.mode ~= "done" then
-			finishedAll = false
-			break
-		end
-	end
-
-	if finishedAll or activeCount == 0 then
-		State.OrbitalRunning = false
-		OrbitalPhase = "idle"
-		notify("noxass hub", "Pháo quỹ đạo test đã oanh tạc xong!", 2.5)
 	end
 end))
 
 trackConnection(LocalPlayer.CharacterAdded:Connect(function()
+	Bombs = {}
 	State.OrbitalRunning = false
 	OrbitalPhase = "idle"
 	OrbitalTimer = 0
+	for _, fn in ipairs(refreshCallbacks) do fn() end
 end))
 
-notify("noxass hub", "Bản test Pháo quỹ đạo sẵn sàng (cần >= 3 bom)!", 3)
+notify("noxass hub", "Bản test sẵn sàng: Nạp bom + ESP bom + Pháo quỹ đạo!", 3)
