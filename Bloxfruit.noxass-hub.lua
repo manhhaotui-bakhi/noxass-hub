@@ -1,4 +1,4 @@
--- Blox Fruits Kill Aura + Demon V4 Ground Aura + Menu (Farm / Lặt vặt)
+-- Blox Fruits Kill Aura + Demon V4 Ground Aura + Menu (Farm / Lặt vặt) + Buddha Kill Aura
 -- Đặt ở LocalScript (StarterPlayerScripts) hoặc chạy qua executor
 
 local Players = game:GetService("Players")
@@ -13,6 +13,10 @@ local LocalPlayer = Players.LocalPlayer
 local Config = {
 	Enabled = true,
 	AttackPlayers = false,
+	BuddhaAura = false,
+	BuddhaRadiusMultiplier = 2.2, -- x2.2 vùng khi bật Buddha Kill Aura
+	BuddhaCooldownDivisor = 2,    -- Càng thấp càng mạnh -> chia 2
+	BuddhaDoubleHit = true,       -- Gửi thêm 1 lượt hit nhẹ (client-side burst)
 	AutoChest = false,
 	UltimateSpeed = false,
 	UltimateMultiplier = 2.35, -- +135% tốc độ (1 + 1.35)
@@ -189,22 +193,38 @@ local function stepAutoChest(dt)
 end
 
 local function getCharacterRadius(character)
+	local baseRadius
 	if lockedRadius then
-		return lockedRadius
-	end
-	if not character then
-		lockedRadius = Config.FallbackRadius
-		return lockedRadius
+		baseRadius = lockedRadius
+	elseif not character then
+		baseRadius = Config.FallbackRadius
+		lockedRadius = baseRadius
+	else
+		local hrp = character:FindFirstChild("HumanoidRootPart")
+		local baseSize = 6
+		if hrp then
+			baseSize = math.max(hrp.Size.X, hrp.Size.Z, 6)
+		end
+		baseRadius = baseSize * Config.RadiusMultiplier
+		lockedRadius = baseRadius
 	end
 
-	local hrp = character:FindFirstChild("HumanoidRootPart")
-	local baseSize = 6
-	if hrp then
-		baseSize = math.max(hrp.Size.X, hrp.Size.Z, 6)
+	if Config.BuddhaAura then
+		return baseRadius * Config.BuddhaRadiusMultiplier
 	end
+	return baseRadius
+end
 
-	lockedRadius = baseSize * Config.RadiusMultiplier
-	return lockedRadius
+local function getEffectiveCooldown()
+	local cooldown = Config.AttackCooldown
+	if Config.UltimateSpeed then
+		cooldown = cooldown / Config.UltimateMultiplier
+	end
+	if Config.BuddhaAura then
+		-- Càng thấp càng mạnh -> chia 2
+		cooldown = cooldown / Config.BuddhaCooldownDivisor
+	end
+	return cooldown
 end
 
 local function getFootY(character, root)
@@ -352,13 +372,15 @@ local function ensureAuraRing(character, radius)
 	local diameter = radius * 2
 	local centerPos = Vector3.new(root.Position.X, footY, root.Position.Z)
 
+	-- 3 lớp vùng (Core / Border / Spokes) đều scale theo radius (đã x2.2 khi bật BuddhaAura)
 	auraCore.Size = Vector3.new(0.16, diameter, diameter)
 	auraCore.CFrame = CFrame.new(centerPos) * CFrame.Angles(0, 0, math.rad(90))
 
 	auraBorder.Size = Vector3.new(0.24, diameter + 1.4, diameter + 1.4)
 	auraBorder.CFrame = CFrame.new(centerPos - Vector3.new(0, 0.03, 0)) * CFrame.Angles(0, 0, math.rad(90))
 
-	local spin = os.clock() * 1.15
+	local spinRate = Config.BuddhaAura and 2.3 or 1.15
+	local spin = os.clock() * spinRate
 	for i, spoke in ipairs(auraSpokes) do
 		local angle = spin + (math.pi * 0.5 * (i - 1))
 		local dir = Vector3.new(math.cos(angle), 0, math.sin(angle))
@@ -444,7 +466,7 @@ local function performKillAura()
 	ensureAuraRing(character, radius)
 
 	local now = os.clock()
-	local cooldown = Config.UltimateSpeed and (Config.AttackCooldown / Config.UltimateMultiplier) or Config.AttackCooldown
+	local cooldown = getEffectiveCooldown()
 	if now - lastAttackTime < cooldown then
 		return
 	end
@@ -484,14 +506,17 @@ local function performKillAura()
 	lastAttackTime = now
 
 	local tool = getEquippedWeapon(character)
-	if tool and tool:FindFirstChild("LeftClickRemote") then
-		pcall(function()
-			tool.LeftClickRemote:FireServer(Vector3.new(0, -1, 0), 1)
-		end)
-	elseif tool then
-		pcall(function()
-			tool:Activate()
-		end)
+	local hitsCount = (Config.BuddhaAura and Config.BuddhaDoubleHit) and 2 or 1
+	for _ = 1, hitsCount do
+		if tool and tool:FindFirstChild("LeftClickRemote") then
+			pcall(function()
+				tool.LeftClickRemote:FireServer(Vector3.new(0, -1, 0), 1)
+			end)
+		elseif tool then
+			pcall(function()
+				tool:Activate()
+			end)
+		end
 	end
 
 	local registerAttack, registerHit = findCombatRemotes()
@@ -505,6 +530,9 @@ local function performKillAura()
 		pcall(function()
 			registerAttack:FireServer(cooldown)
 			registerHit:FireServer(primary.head, extraHits)
+			if Config.BuddhaAura and Config.BuddhaDoubleHit then
+				registerHit:FireServer(primary.head, extraHits)
+			end
 		end)
 	end
 end
@@ -726,7 +754,7 @@ local function buildMenu()
 	farmPage.Position = UDim2.new(0, 108, 0, 38)
 	farmPage.BackgroundTransparency = 1
 	farmPage.ScrollBarThickness = 4
-	farmPage.CanvasSize = UDim2.new(0, 0, 0, 210)
+	farmPage.CanvasSize = UDim2.new(0, 0, 0, 250)
 	farmPage.Parent = main
 
 	local miscPage = Instance.new("ScrollingFrame")
@@ -755,7 +783,7 @@ local function buildMenu()
 		return b
 	end
 
-	-- Mục Farm (đã bỏ Auto nhặt Chest, giữ Kill Aura + Đánh cả người chơi + Ultimate Speed)
+	-- Mục Farm (Kill Aura + Đánh cả người chơi + Ultimate Speed + Buddha Kill Aura)
 	local auraBtn = makeBtn(farmPage, 0, "Kill Aura: BẬT", function(b)
 		Config.Enabled = not Config.Enabled
 		b.Text = "Kill Aura: " .. (Config.Enabled and "BẬT" or "TẮT")
@@ -769,6 +797,11 @@ local function buildMenu()
 	local ultSpeedBtn = makeBtn(farmPage, 84, "Ultimate Speed (+135%): TẮT", function(b)
 		Config.UltimateSpeed = not Config.UltimateSpeed
 		b.Text = "Ultimate Speed (+135%): " .. (Config.UltimateSpeed and "BẬT" or "TẮT")
+	end)
+
+	local buddhaBtn = makeBtn(farmPage, 126, "Buddha Kill Aura (x2.2): TẮT", function(b)
+		Config.BuddhaAura = not Config.BuddhaAura
+		b.Text = "Buddha Kill Aura (x2.2): " .. (Config.BuddhaAura and "BẬT" or "TẮT")
 	end)
 
 	-- Mục Lặt vặt
