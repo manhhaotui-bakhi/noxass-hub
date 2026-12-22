@@ -1,4 +1,4 @@
--- Blox Fruits Kill Aura + Demon V4 Ground Aura + Menu (Farm / Lặt vặt) + Auto Farm
+-- Blox Fruits Kill Aura + Demon V4 Ground Aura + Menu (Farm / Lặt vặt) + Auto Chest
 -- Đặt ở LocalScript (StarterPlayerScripts) hoặc chạy qua executor
 
 local Players = game:GetService("Players")
@@ -13,9 +13,10 @@ local LocalPlayer = Players.LocalPlayer
 local Config = {
 	Enabled = true,
 	AttackPlayers = false,
-	AutoFarm = false,
+	AutoChest = false,
 	UltimateSpeed = false,
 	UltimateMultiplier = 2.35, -- +135% tốc độ (1 + 1.35)
+	ChestSpeed = 70,
 	FarmSpeed = 32,
 	RadiusMultiplier = 7,
 	FallbackRadius = 84,
@@ -50,7 +51,7 @@ local orbitAngle = 0
 local hadQuestBefore = false
 local questCompletedCooldown = 0
 
--- Bảng mốc nhiệm vụ cơ bản theo Level (dùng cho Auto Farm)
+-- Bảng mốc nhiệm vụ cơ bản theo Level (giữ lại tham chiếu nếu cần)
 local QuestTable = {
 	{ MinLv = 1, Name = "Bandit Quest Giver", QuestName = "BanditQuest1", QuestId = 1, MobName = "Bandit", NpcPos = Vector3.new(1059, 16, 1544), AreaPos = Vector3.new(1145, 16, 1489) },
 	{ MinLv = 15, Name = "Monkey Quest Giver", QuestName = "BugQuest1", QuestId = 1, MobName = "Monkey", NpcPos = Vector3.new(-1598, 36, 153), AreaPos = Vector3.new(-1520, 36, 120) },
@@ -81,15 +82,15 @@ local function getQuestForLevel(lv)
 	return chosen
 end
 
-local function getEffectiveFarmSpeed()
-	local baseSpeed = math.clamp(Config.FarmSpeed, 30, 35)
+local function getEffectiveSpeed(baseSpeed)
+	local speed = baseSpeed or Config.ChestSpeed
 	if Config.UltimateSpeed then
-		return baseSpeed * Config.UltimateMultiplier
+		return speed * Config.UltimateMultiplier
 	end
-	return baseSpeed
+	return speed
 end
 
-local function moveTowardsPos(targetPos, dt)
+local function moveTowardsPos(targetPos, dt, customSpeed)
 	local char = LocalPlayer.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -97,99 +98,66 @@ local function moveTowardsPos(targetPos, dt)
 		return
 	end
 
-	local goal = targetPos + Vector3.new(0, 3, 0)
+	local goal = targetPos + Vector3.new(0, 1.5, 0)
 	local delta = goal - hrp.Position
 	local dist = delta.Magnitude
-	if dist <= 1.5 then
+	if dist <= 2 then
 		hrp.AssemblyLinearVelocity = Vector3.zero
 		return
 	end
 
-	local speed = getEffectiveFarmSpeed()
+	local speed = getEffectiveSpeed(customSpeed or Config.ChestSpeed)
 	local step = math.min(dist, speed * math.max(dt, 0.016))
 	local dir = delta.Unit
 
 	hum.PlatformStand = false
-	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyLinearVelocity = dir * speed
 	hrp.CFrame = CFrame.new(hrp.Position + dir * step)
 end
 
-local function getCurrentQuestTitle()
-	local gui = LocalPlayer:FindFirstChild("PlayerGui")
-	local main = gui and gui:FindFirstChild("Main")
-	local questFrame = main and main:FindFirstChild("Quest")
-	if questFrame and questFrame.Visible then
-		local container = questFrame:FindFirstChild("Container")
-		local questTitle = container and container:FindFirstChild("QuestTitle")
-		local title = questTitle and questTitle:FindFirstChild("Title")
-		if title and title:IsA("TextLabel") and title.Text ~= "" then
-			return title.Text
-		end
-		return "ACTIVE"
+-- Kiểm tra rương có thực sự đang spawn (không ẩn/chưa spawn)
+local function isSpawnedChest(part)
+	if not part or not part:IsA("BasePart") then
+		return false
 	end
-	return nil
+	if not string.find(string.lower(part.Name), "chest") then
+		return false
+	end
+	if part.Transparency >= 0.95 then
+		return false
+	end
+	if part.Size.Magnitude < 0.5 then
+		return false
+	end
+	local model = part:FindFirstAncestorOfClass("Model")
+	if model and model:GetAttribute("IsDisabled") == true then
+		return false
+	end
+	if part:FindFirstChildOfClass("TouchTransmitter") == nil and part.CanTouch == false then
+		return false
+	end
+	return true
 end
 
-local function takeQuest(entry)
-	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
-	local commF = remotes and remotes:FindFirstChild("CommF_")
-	if commF then
-		pcall(function()
-			commF:InvokeServer("StartQuest", entry.QuestName, entry.QuestId)
-		end)
-	end
-end
-
-local function findQuestMob(mobName, originPos)
-	local enemies = workspace:FindFirstChild("Enemies")
-	if not enemies then
-		return nil
-	end
-
-	local bestMob = nil
-	local bestHrp = nil
+local function findNearestSpawnedChest(originPos)
+	local nearest = nil
 	local bestDist = math.huge
 
-	for _, mob in ipairs(enemies:GetChildren()) do
-		local hum = mob:FindFirstChildOfClass("Humanoid")
-		local hrp = mob:FindFirstChild("HumanoidRootPart")
-		if hum and hum.Health > 0 and hrp then
-			local matched = (mobName == nil) or string.find(string.lower(mob.Name), string.lower(mobName), 1, true) ~= nil
-			if matched then
-				local d = originPos and (hrp.Position - originPos).Magnitude or 0
-				if d < bestDist then
-					bestDist = d
-					bestMob = mob
-					bestHrp = hrp
-				end
+	for _, obj in ipairs(workspace:GetDescendants()) do
+		if isSpawnedChest(obj) then
+			local d = (obj.Position - originPos).Magnitude
+			if d < bestDist then
+				bestDist = d
+				nearest = obj
 			end
 		end
 	end
 
-	-- Nếu không khớp tên quest hiện tại (vd quest tiếng Việt/khác tên), ưu tiên mob sống gần nhất
-	if not bestMob then
-		for _, mob in ipairs(enemies:GetChildren()) do
-			local hum = mob:FindFirstChildOfClass("Humanoid")
-			local hrp = mob:FindFirstChild("HumanoidRootPart")
-			if hum and hum.Health > 0 and hrp then
-				local d = originPos and (hrp.Position - originPos).Magnitude or 0
-				if d < bestDist then
-					bestDist = d
-					bestMob = mob
-					bestHrp = hrp
-				end
-			end
-		end
-	end
-
-	return bestMob, bestHrp
+	return nearest, bestDist
 end
 
-local function stepAutoFarm(dt)
-	if not Config.AutoFarm then
-		activeQuest = nil
-		hadQuestBefore = false
-		questCompletedCooldown = 0
+local function stepAutoChest(dt)
+	if not Config.AutoChest then
 		return
 	end
 
@@ -200,48 +168,15 @@ local function stepAutoFarm(dt)
 		return
 	end
 
-	local entry = getQuestForLevel(getPlayerLevel())
-	activeQuest = entry
-
-	local questText = getCurrentQuestTitle()
-	local now = os.clock()
-
-	-- Chưa có nhiệm vụ: nếu vừa làm xong nv thì thả rơi xuống trước, rồi nhận lại nhiệm vụ
-	if not questText then
-		if hadQuestBefore then
-			hadQuestBefore = false
-			questCompletedCooldown = now + 1.2
-			return -- Không kéo bay lên, để nhân vật rơi xuống tự nhiên
+	local chest = findNearestSpawnedChest(root.Position)
+	if chest then
+		moveTowardsPos(chest.Position, dt, Config.ChestSpeed)
+		if (root.Position - chest.Position).Magnitude <= 5 then
+			pcall(function()
+				firetouchinterest(root, chest, 0)
+				firetouchinterest(root, chest, 1)
+			end)
 		end
-
-		if now < questCompletedCooldown then
-			return -- Đang rơi xuống sau khi xong nhiệm vụ
-		end
-
-		local distNpc = (root.Position - entry.NpcPos).Magnitude
-		if distNpc > 10 then
-			moveTowardsPos(entry.NpcPos, dt)
-		else
-			root.AssemblyLinearVelocity = Vector3.zero
-			if now - lastQuestCheck > 1.4 then
-				lastQuestCheck = now
-				takeQuest(entry)
-			end
-		end
-		return
-	end
-
-	-- Đã nhận nhiệm vụ -> chỉ lúc này mới bay thẳng lên trên đầu mob nhiệm vụ
-	hadQuestBefore = true
-	local mob, mobHrp = findQuestMob(entry.MobName, root.Position)
-	if mob and mobHrp then
-		local hoverPos = mobHrp.Position + Vector3.new(0, 7.5, 0)
-		moveTowardsPos(hoverPos, dt)
-	else
-		orbitAngle = orbitAngle + dt * 0.9
-		local searchCenter = entry.AreaPos
-		local searchPos = searchCenter + Vector3.new(math.cos(orbitAngle) * 28, 8, math.sin(orbitAngle) * 28)
-		moveTowardsPos(searchPos, dt)
 	end
 end
 
@@ -501,7 +436,8 @@ local function performKillAura()
 	ensureAuraRing(character, radius)
 
 	local now = os.clock()
-	if now - lastAttackTime < Config.AttackCooldown then
+	local cooldown = Config.UltimateSpeed and (Config.AttackCooldown / Config.UltimateMultiplier) or Config.AttackCooldown
+	if now - lastAttackTime < cooldown then
 		return
 	end
 
@@ -559,7 +495,7 @@ local function performKillAura()
 		end
 
 		pcall(function()
-			registerAttack:FireServer(Config.AttackCooldown)
+			registerAttack:FireServer(cooldown)
 			registerHit:FireServer(primary.head, extraHits)
 		end)
 	end
@@ -567,7 +503,7 @@ end
 
 -- Hệ thống ESP nhẹ (Lặt vặt)
 local function ensureEspFolder()
-	local gui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+	local gui = LocalPlayer:FindFirstChild("PlayerGui")
 	if not gui then
 		return nil
 	end
@@ -653,7 +589,7 @@ local function refreshEsp()
 
 	if Config.ESP.Chest then
 		for _, obj in ipairs(workspace:GetDescendants()) do
-			if obj:IsA("BasePart") and string.find(string.lower(obj.Name), "chest") then
+			if isSpawnedChest(obj) then
 				local dist = myRoot and math.floor((obj.Position - myRoot.Position).Magnitude) or 0
 				addEspTag(obj, "[CHEST] (" .. dist .. "m)", Color3.fromRGB(255, 225, 80))
 			end
@@ -801,7 +737,7 @@ local function buildMenu()
 		return b
 	end
 
-	-- Mục Farm (đã bỏ 2 nút nhận nv lẻ, gộp thẳng vào Auto Farm + Ultimate Speed)
+	-- Mục Farm (Auto Chest tốc độ 70 + Ultimate Speed +135%)
 	local auraBtn = makeBtn(farmPage, 0, "Kill Aura: BẬT", function(b)
 		Config.Enabled = not Config.Enabled
 		b.Text = "Kill Aura: " .. (Config.Enabled and "BẬT" or "TẮT")
@@ -812,9 +748,9 @@ local function buildMenu()
 		b.Text = "Đánh cả người chơi: " .. (Config.AttackPlayers and "BẬT" or "TẮT")
 	end)
 
-	local autoFarmBtn = makeBtn(farmPage, 84, "Auto Farm: TẮT", function(b)
-		Config.AutoFarm = not Config.AutoFarm
-		b.Text = "Auto Farm: " .. (Config.AutoFarm and "BẬT" or "TẮT")
+	local autoChestBtn = makeBtn(farmPage, 84, "Auto Chest (70): TẮT", function(b)
+		Config.AutoChest = not Config.AutoChest
+		b.Text = "Auto Chest (70): " .. (Config.AutoChest and "BẬT" or "TẮT")
 	end)
 
 	local ultSpeedBtn = makeBtn(farmPage, 126, "Ultimate Speed (+135%): TẮT", function(b)
@@ -924,6 +860,6 @@ buildMenu()
 
 RunService.Heartbeat:Connect(function(dt)
 	performKillAura()
-	stepAutoFarm(dt)
+	stepAutoChest(dt)
 	refreshEsp()
 end)
