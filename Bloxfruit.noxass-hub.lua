@@ -1,4 +1,4 @@
--- Blox Fruits Kill Aura + Demon V4 Ground Aura + Menu (Farm / Lặt vặt) + Auto Chest
+-- Blox Fruits Kill Aura + Demon V4 Ground Aura + Menu (Farm / Lặt vặt)
 -- Đặt ở LocalScript (StarterPlayerScripts) hoặc chạy qua executor
 
 local Players = game:GetService("Players")
@@ -16,6 +16,7 @@ local Config = {
 	AutoChest = false,
 	UltimateSpeed = false,
 	UltimateMultiplier = 2.35, -- +135% tốc độ (1 + 1.35)
+	BaseWalkSpeed = 16,
 	ChestSpeed = 70,
 	FarmSpeed = 32,
 	RadiusMultiplier = 7,
@@ -90,6 +91,33 @@ local function getEffectiveSpeed(baseSpeed)
 	return speed
 end
 
+-- Áp dụng Ultimate Speed (+135%) trực tiếp lên tốc độ chạy & lướt của nhân vật
+local function applyUltimateSpeed(dt)
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not hum or hum.Health <= 0 then
+		return
+	end
+
+	if Config.UltimateSpeed then
+		local targetWalk = Config.BaseWalkSpeed * Config.UltimateMultiplier
+		if math.abs(hum.WalkSpeed - targetWalk) > 0.5 then
+			hum.WalkSpeed = targetWalk
+		end
+
+		-- Hỗ trợ lướt nhẹ khi giữ phím/joystick di chuyển để cảm nhận rõ +135%
+		if root and hum.MoveDirection.Magnitude > 0.1 then
+			local boostVel = hum.MoveDirection * (targetWalk - Config.BaseWalkSpeed)
+			root.AssemblyLinearVelocity = Vector3.new(boostVel.X, root.AssemblyLinearVelocity.Y, boostVel.Z)
+		end
+	else
+		if hum.WalkSpeed > Config.BaseWalkSpeed + 1 and hum.WalkSpeed <= Config.BaseWalkSpeed * Config.UltimateMultiplier + 2 then
+			hum.WalkSpeed = Config.BaseWalkSpeed
+		end
+	end
+end
+
 local function moveTowardsPos(targetPos, dt, customSpeed)
 	local char = LocalPlayer.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -116,24 +144,23 @@ local function moveTowardsPos(targetPos, dt, customSpeed)
 end
 
 -- Kiểm tra rương có thực sự đang spawn (không ẩn/chưa spawn)
-local function isSpawnedChest(part)
-	if not part or not part:IsA("BasePart") then
+local function isSpawnedChest(obj)
+	if not obj or not obj:IsA("BasePart") then
 		return false
 	end
-	if not string.find(string.lower(part.Name), "chest") then
+	local nameLower = string.lower(obj.Name)
+	local parentModel = obj:FindFirstAncestorOfClass("Model")
+	local modelName = parentModel and string.lower(parentModel.Name) or ""
+	if not string.find(nameLower, "chest") and not string.find(modelName, "chest") then
 		return false
 	end
-	if part.Transparency >= 0.95 then
+	if obj.Transparency >= 0.95 then
 		return false
 	end
-	if part.Size.Magnitude < 0.5 then
+	if obj.Size.Magnitude < 0.5 then
 		return false
 	end
-	local model = part:FindFirstAncestorOfClass("Model")
-	if model and model:GetAttribute("IsDisabled") == true then
-		return false
-	end
-	if part:FindFirstChildOfClass("TouchTransmitter") == nil and part.CanTouch == false then
+	if parentModel and parentModel:GetAttribute("IsDisabled") == true then
 		return false
 	end
 	return true
@@ -157,27 +184,8 @@ local function findNearestSpawnedChest(originPos)
 end
 
 local function stepAutoChest(dt)
-	if not Config.AutoChest then
-		return
-	end
-
-	local char = LocalPlayer.Character
-	local root = char and char:FindFirstChild("HumanoidRootPart")
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	if not root or not hum or hum.Health <= 0 then
-		return
-	end
-
-	local chest = findNearestSpawnedChest(root.Position)
-	if chest then
-		moveTowardsPos(chest.Position, dt, Config.ChestSpeed)
-		if (root.Position - chest.Position).Magnitude <= 5 then
-			pcall(function()
-				firetouchinterest(root, chest, 0)
-				firetouchinterest(root, chest, 1)
-			end)
-		end
-	end
+	-- Đã bỏ auto nhặt chest theo yêu cầu
+	return
 end
 
 local function getCharacterRadius(character)
@@ -501,7 +509,7 @@ local function performKillAura()
 	end
 end
 
--- Hệ thống ESP nhẹ (Lặt vặt)
+-- Hệ thống ESP rõ chữ, ít lag (Lặt vặt)
 local function ensureEspFolder()
 	local gui = LocalPlayer:FindFirstChild("PlayerGui")
 	if not gui then
@@ -532,17 +540,18 @@ local function addEspTag(adornee, text, color)
 
 	local billboard = Instance.new("BillboardGui")
 	billboard.Adornee = adornee
-	billboard.Size = UDim2.new(0, 140, 0, 24)
-	billboard.StudsOffset = Vector3.new(0, 2.5, 0)
+	billboard.Size = UDim2.new(0, 175, 0, 26)
+	billboard.StudsOffset = Vector3.new(0, 2.8, 0)
 	billboard.AlwaysOnTop = true
+	billboard.MaxDistance = 2500
 	billboard.Parent = folder
 
 	local label = Instance.new("TextLabel")
 	label.Size = UDim2.new(1, 0, 1, 0)
-	label.BackgroundTransparency = 0.35
-	label.BackgroundColor3 = Color3.fromRGB(15, 15, 18)
+	label.BackgroundTransparency = 0.25
+	label.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
 	label.TextColor3 = color
-	label.TextScaled = true
+	label.TextSize = 13
 	label.Font = Enum.Font.GothamBold
 	label.Text = text
 	label.Parent = billboard
@@ -550,7 +559,7 @@ end
 
 local function refreshEsp()
 	local now = os.clock()
-	if now - lastEspUpdate < 0.8 then
+	if now - lastEspUpdate < 0.5 then
 		return
 	end
 	lastEspUpdate = now
@@ -562,6 +571,7 @@ local function refreshEsp()
 
 	local myChar = LocalPlayer.Character
 	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+	local count = 0
 
 	if Config.ESP.Player then
 		for _, plr in ipairs(Players:GetPlayers()) do
@@ -577,21 +587,26 @@ local function refreshEsp()
 		local enemies = workspace:FindFirstChild("Enemies")
 		if enemies then
 			for _, mob in ipairs(enemies:GetChildren()) do
+				if count >= 45 then break end
 				local hum = mob:FindFirstChildOfClass("Humanoid")
 				local hrp = mob:FindFirstChild("HumanoidRootPart")
 				if hum and hum.Health > 0 and hrp then
 					local dist = myRoot and math.floor((hrp.Position - myRoot.Position).Magnitude) or 0
 					addEspTag(hrp, "[MOB] " .. mob.Name .. " (" .. dist .. "m)", Color3.fromRGB(255, 170, 70))
+					count += 1
 				end
 			end
 		end
 	end
 
 	if Config.ESP.Chest then
+		local chestCount = 0
 		for _, obj in ipairs(workspace:GetDescendants()) do
+			if chestCount >= 35 then break end
 			if isSpawnedChest(obj) then
 				local dist = myRoot and math.floor((obj.Position - myRoot.Position).Magnitude) or 0
 				addEspTag(obj, "[CHEST] (" .. dist .. "m)", Color3.fromRGB(255, 225, 80))
+				chestCount += 1
 			end
 		end
 	end
@@ -599,11 +614,14 @@ local function refreshEsp()
 	if Config.ESP.Fruit then
 		for _, obj in ipairs(workspace:GetChildren()) do
 			if obj:IsA("Tool") and string.find(string.lower(obj.Name), "fruit") then
-				local handle = obj:FindFirstChild("Handle")
+				local handle = obj:FindFirstChild("Handle") or obj:FindFirstChildWhichIsA("BasePart")
 				if handle then
 					local dist = myRoot and math.floor((handle.Position - myRoot.Position).Magnitude) or 0
-					addEspTag(handle, "[FRUIT] " .. obj.Name .. " (" .. dist .. "m)", Color3.fromRGB(190, 90, 255))
+					addEspTag(handle, "[FRUIT] " .. obj.Name .. " (" .. dist .. "m)", Color3.fromRGB(210, 110, 255))
 				end
+			elseif obj:IsA("BasePart") and string.find(string.lower(obj.Name), "fruit") then
+				local dist = myRoot and math.floor((obj.Position - myRoot.Position).Magnitude) or 0
+				addEspTag(obj, "[FRUIT] " .. obj.Name .. " (" .. dist .. "m)", Color3.fromRGB(210, 110, 255))
 			end
 		end
 	end
@@ -708,7 +726,7 @@ local function buildMenu()
 	farmPage.Position = UDim2.new(0, 108, 0, 38)
 	farmPage.BackgroundTransparency = 1
 	farmPage.ScrollBarThickness = 4
-	farmPage.CanvasSize = UDim2.new(0, 0, 0, 240)
+	farmPage.CanvasSize = UDim2.new(0, 0, 0, 210)
 	farmPage.Parent = main
 
 	local miscPage = Instance.new("ScrollingFrame")
@@ -737,7 +755,7 @@ local function buildMenu()
 		return b
 	end
 
-	-- Mục Farm (Auto Chest tốc độ 70 + Ultimate Speed +135%)
+	-- Mục Farm (đã bỏ Auto nhặt Chest, giữ Kill Aura + Đánh cả người chơi + Ultimate Speed)
 	local auraBtn = makeBtn(farmPage, 0, "Kill Aura: BẬT", function(b)
 		Config.Enabled = not Config.Enabled
 		b.Text = "Kill Aura: " .. (Config.Enabled and "BẬT" or "TẮT")
@@ -748,12 +766,7 @@ local function buildMenu()
 		b.Text = "Đánh cả người chơi: " .. (Config.AttackPlayers and "BẬT" or "TẮT")
 	end)
 
-	local autoChestBtn = makeBtn(farmPage, 84, "Auto Chest (70): TẮT", function(b)
-		Config.AutoChest = not Config.AutoChest
-		b.Text = "Auto Chest (70): " .. (Config.AutoChest and "BẬT" or "TẮT")
-	end)
-
-	local ultSpeedBtn = makeBtn(farmPage, 126, "Ultimate Speed (+135%): TẮT", function(b)
+	local ultSpeedBtn = makeBtn(farmPage, 84, "Ultimate Speed (+135%): TẮT", function(b)
 		Config.UltimateSpeed = not Config.UltimateSpeed
 		b.Text = "Ultimate Speed (+135%): " .. (Config.UltimateSpeed and "BẬT" or "TẮT")
 	end)
@@ -860,6 +873,7 @@ buildMenu()
 
 RunService.Heartbeat:Connect(function(dt)
 	performKillAura()
+	applyUltimateSpeed(dt)
 	stepAutoChest(dt)
 	refreshEsp()
 end)
