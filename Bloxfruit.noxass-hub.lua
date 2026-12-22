@@ -1,4 +1,4 @@
--- Blox Fruits Kill Aura + Demon V4 Ground Aura + Menu (Farm / Lặt vặt)
+-- Blox Fruits Kill Aura + Demon V4 Ground Aura + Menu (Farm / Lặt vặt) + Farm Lv
 -- Đặt ở LocalScript (StarterPlayerScripts) hoặc chạy qua executor
 
 local Players = game:GetService("Players")
@@ -13,12 +13,14 @@ local LocalPlayer = Players.LocalPlayer
 local Config = {
 	Enabled = true,
 	AttackPlayers = false,
-	RadiusMultiplier = 7,
-	FallbackRadius = 80,
-	AttackCooldown = 0.005,
+	FarmLevel = false,
+	RadiusMultiplier = 7.5,
+	FallbackRadius = 45,
+	AttackCooldown = 0.003,
 	ToggleKey = Enum.KeyCode.K,
 	MenuKey = Enum.KeyCode.RightShift,
 	ShowAuraRing = true,
+	ParticleCount = 14,
 	ESP = {
 		Enabled = false,
 		Player = true,
@@ -34,19 +36,24 @@ local auraModel = nil
 local auraCore = nil
 local auraBorder = nil
 local auraSpokes = {}
+local auraParticles = {}
+local lockedRadius = nil
+local lockedFootY = nil
 local espFolder = nil
 local lastEspUpdate = 0
+local lastQuestCheck = 0
+local activeQuest = nil
 
--- Bảng mốc nhiệm vụ cơ bản theo Level (hỗ trợ bay tới NPC / khu vực nhận nhiệm vụ)
+-- Bảng mốc nhiệm vụ cơ bản theo Level (hỗ trợ bay tới NPC / khu vực nhận nhiệm vụ & Farm Lv)
 local QuestTable = {
-	{ MinLv = 1, Name = "Bandit Quest Giver", NpcPos = Vector3.new(1059, 16, 1544), AreaPos = Vector3.new(1145, 16, 1489) },
-	{ MinLv = 15, Name = "Monkey Quest Giver", NpcPos = Vector3.new(-1598, 36, 153), AreaPos = Vector3.new(-1520, 36, 120) },
-	{ MinLv = 30, Name = "Gorilla King Quest", NpcPos = Vector3.new(-1142, 401, -514), AreaPos = Vector3.new(-1220, 401, -560) },
-	{ MinLv = 60, Name = "Pirate Quest Giver", NpcPos = Vector3.new(1145, 4, 4350), AreaPos = Vector3.new(1210, 4, 4290) },
-	{ MinLv = 100, Name = "Desert Adventurer", NpcPos = Vector3.new(894, 6, 4390), AreaPos = Vector3.new(960, 6, 4340) },
-	{ MinLv = 250, Name = "Ice Side Quest Giver", NpcPos = Vector3.new(1347, 87, -1329), AreaPos = Vector3.new(1390, 87, -1260) },
-	{ MinLv = 700, Name = "Area 1 Quest Giver", NpcPos = Vector3.new(-427, 73, 1836), AreaPos = Vector3.new(-380, 73, 1790) },
-	{ MinLv = 1500, Name = "Port Town Quest Giver", NpcPos = Vector3.new(-292, 44, 5578), AreaPos = Vector3.new(-240, 44, 5520) },
+	{ MinLv = 1, Name = "Bandit Quest Giver", QuestName = "BanditQuest1", QuestId = 1, MobName = "Bandit", NpcPos = Vector3.new(1059, 16, 1544), AreaPos = Vector3.new(1145, 16, 1489) },
+	{ MinLv = 15, Name = "Monkey Quest Giver", QuestName = "BugQuest1", QuestId = 1, MobName = "Monkey", NpcPos = Vector3.new(-1598, 36, 153), AreaPos = Vector3.new(-1520, 36, 120) },
+	{ MinLv = 30, Name = "Gorilla King Quest", QuestName = "BugQuest1", QuestId = 2, MobName = "Gorilla", NpcPos = Vector3.new(-1142, 401, -514), AreaPos = Vector3.new(-1220, 401, -560) },
+	{ MinLv = 60, Name = "Pirate Quest Giver", QuestName = "DesertQuest", QuestId = 1, MobName = "Pirate", NpcPos = Vector3.new(1145, 4, 4350), AreaPos = Vector3.new(1210, 4, 4290) },
+	{ MinLv = 100, Name = "Desert Adventurer", QuestName = "DesertQuest", QuestId = 2, MobName = "Desert Bandit", NpcPos = Vector3.new(894, 6, 4390), AreaPos = Vector3.new(960, 6, 4340) },
+	{ MinLv = 250, Name = "Ice Side Quest Giver", QuestName = "IceSideQuest", QuestId = 1, MobName = "Snow Bandit", NpcPos = Vector3.new(1347, 87, -1329), AreaPos = Vector3.new(1390, 87, -1260) },
+	{ MinLv = 700, Name = "Area 1 Quest Giver", QuestName = "Area1Quest", QuestId = 1, MobName = "Raider", NpcPos = Vector3.new(-427, 73, 1836), AreaPos = Vector3.new(-380, 73, 1790) },
+	{ MinLv = 1500, Name = "Port Town Quest Giver", QuestName = "MarineQuest2", QuestId = 1, MobName = "Marine", NpcPos = Vector3.new(-292, 44, 5578), AreaPos = Vector3.new(-240, 44, 5520) },
 }
 
 local function getPlayerLevel()
@@ -78,35 +85,158 @@ local function teleportToPos(pos)
 	hrp.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
 end
 
+local function getCurrentQuestTitle()
+	local gui = LocalPlayer:FindFirstChild("PlayerGui")
+	local main = gui and gui:FindFirstChild("Main")
+	local questFrame = main and main:FindFirstChild("Quest")
+	if questFrame and questFrame.Visible then
+		local title = questFrame:FindFirstChild("Container") and questFrame.Container:FindFirstChild("QuestTitle") and questFrame.Container.QuestTitle:FindFirstChild("Title")
+		if title and title:IsA("TextLabel") then
+			return title.Text
+		end
+		return "ACTIVE"
+	end
+	return nil
+end
+
+local function takeQuest(entry)
+	local remotes = ReplicatedStorage:FindFirstChild("Remotes")
+	local commF = remotes and remotes:FindFirstChild("CommF_")
+	if commF then
+		pcall(function()
+			commF:InvokeServer("StartQuest", entry.QuestName, entry.QuestId)
+		end)
+	end
+end
+
+local function findQuestMob(mobName)
+	local enemies = workspace:FindFirstChild("Enemies")
+	if not enemies then
+		return nil
+	end
+	for _, mob in ipairs(enemies:GetChildren()) do
+		if string.find(string.lower(mob.Name), string.lower(mobName), 1, true) then
+			local hum = mob:FindFirstChildOfClass("Humanoid")
+			local hrp = mob:FindFirstChild("HumanoidRootPart")
+			if hum and hum.Health > 0 and hrp then
+				return mob, hrp
+			end
+		end
+	end
+	return nil
+end
+
+local function stepFarmLevel()
+	if not Config.FarmLevel then
+		activeQuest = nil
+		return
+	end
+
+	local char = LocalPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not root or not hum or hum.Health <= 0 then
+		return
+	end
+
+	local entry = getQuestForLevel(getPlayerLevel())
+	activeQuest = entry
+
+	local questText = getCurrentQuestTitle()
+	local now = os.clock()
+
+	-- Chưa có nhiệm vụ -> bay về NPC nhận nhiệm vụ
+	if not questText then
+		local distNpc = (root.Position - entry.NpcPos).Magnitude
+		if distNpc > 12 then
+			teleportToPos(entry.NpcPos)
+		elseif now - lastQuestCheck > 1.2 then
+			lastQuestCheck = now
+			takeQuest(entry)
+		end
+		return
+	end
+
+	-- Đã có nhiệm vụ -> bay lên đầu mob nhiệm vụ để Kill Aura bào
+	local mob, mobHrp = findQuestMob(entry.MobName)
+	if mob and mobHrp then
+		local hoverPos = mobHrp.Position + Vector3.new(0, 7.5, 0)
+		if (root.Position - hoverPos).Magnitude > 4 then
+			teleportToPos(hoverPos)
+		end
+	else
+		if (root.Position - entry.AreaPos).Magnitude > 14 then
+			teleportToPos(entry.AreaPos)
+		end
+	end
+end
+
 local function getCharacterRadius(character)
+	if lockedRadius then
+		return lockedRadius
+	end
 	if not character then
-		return Config.FallbackRadius
+		lockedRadius = Config.FallbackRadius
+		return lockedRadius
 	end
 
-	local _, size = character:GetBoundingBox()
-	local baseSize = math.max(size.X, size.Z)
-	if baseSize <= 0 then
-		baseSize = 6
+	local hrp = character:FindFirstChild("HumanoidRootPart")
+	local baseSize = 6
+	if hrp then
+		baseSize = math.max(hrp.Size.X, hrp.Size.Z, 6)
 	end
 
-	return baseSize * Config.RadiusMultiplier
+	lockedRadius = baseSize * Config.RadiusMultiplier
+	return lockedRadius
 end
 
 local function getFootY(character, root)
-	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local hip = (humanoid and humanoid.HipHeight > 0) and humanoid.HipHeight or 2.0
-	local footY = root.Position.Y - hip - (root.Size.Y * 0.5)
-
 	local rayParams = RaycastParams.new()
 	rayParams.FilterType = Enum.RaycastFilterType.Exclude
 	rayParams.FilterDescendantsInstances = { character, auraModel }
 
-	local hit = workspace:Raycast(root.Position + Vector3.new(0, 1, 0), Vector3.new(0, -14, 0), rayParams)
+	-- Dò mặt đất / bề mặt bên dưới (bao gồm cả mặt nước biển nếu có part nước)
+	local hit = workspace:Raycast(root.Position + Vector3.new(0, 2, 0), Vector3.new(0, -180, 0), rayParams)
+	local targetY = nil
+
 	if hit then
-		footY = math.max(footY, hit.Position.Y + 0.08)
+		targetY = hit.Position.Y + 0.08
 	end
 
-	return footY
+	-- Kiểm tra Terrain Water gần mặt biển
+	local terrain = workspace:FindFirstChildOfClass("Terrain")
+	if terrain then
+		local samplePos = Vector3.new(root.Position.X, root.Position.Y, root.Position.Z)
+		local waterProbe = workspace:Raycast(Vector3.new(root.Position.X, 60, root.Position.Z), Vector3.new(0, -140, 0), rayParams)
+		if waterProbe and waterProbe.Material == Enum.Material.Water then
+			local waterY = waterProbe.Position.Y + 0.1
+			if not targetY or waterY >= targetY - 1.5 then
+				targetY = waterY
+			end
+		elseif root.Position.Y <= 12 and (not targetY or math.abs(root.Position.Y - 0) < math.abs(root.Position.Y - targetY)) then
+			-- Fallback mặt biển Blox Fruits thường ở gần Y = 0
+			local hum = character and character:FindFirstChildOfClass("Humanoid")
+			local state = hum and hum:GetState()
+			if state == Enum.HumanoidStateType.Swimming then
+				targetY = 0.1
+			end
+		end
+	end
+
+	if not targetY then
+		local hum = character and character:FindFirstChildOfClass("Humanoid")
+		local hip = (hum and hum.HipHeight > 0) and hum.HipHeight or 2.0
+		targetY = root.Position.Y - hip - (root.Size.Y * 0.5)
+	end
+
+	-- Khóa mượt độ cao để nhảy/bay không bị giật
+	if not lockedFootY then
+		lockedFootY = targetY
+	else
+		lockedFootY = lockedFootY + (targetY - lockedFootY) * 0.25
+	end
+
+	return lockedFootY
 end
 
 local function destroyAura()
@@ -117,6 +247,8 @@ local function destroyAura()
 	auraCore = nil
 	auraBorder = nil
 	auraSpokes = {}
+	auraParticles = {}
+	lockedFootY = nil
 end
 
 local function ensureAuraRing(character, radius)
@@ -136,7 +268,7 @@ local function ensureAuraRing(character, radius)
 		auraModel = Instance.new("Folder")
 		auraModel.Name = "DemonV4KillAura"
 
-		-- Nền đen xì sát mặt đất
+		-- Nền đen xì sát mặt đất / mặt nước
 		auraCore = Instance.new("Part")
 		auraCore.Name = "AuraCoreBlack"
 		auraCore.Shape = Enum.PartType.Cylinder
@@ -173,6 +305,28 @@ local function ensureAuraRing(character, radius)
 			spoke.Parent = auraModel
 			table.insert(auraSpokes, spoke)
 		end
+
+		-- Hạt đỏ bay lên trong vùng (pool cố định, không lag)
+		for i = 1, Config.ParticleCount do
+			local p = Instance.new("Part")
+			p.Name = "AuraParticle_" .. i
+			p.Shape = Enum.PartType.Ball
+			p.Material = Enum.Material.Neon
+			p.Color = Color3.fromRGB(255, 30, 45)
+			p.Transparency = 0.25
+			p.Anchored = true
+			p.CanCollide = false
+			p.CastShadow = false
+			p.Size = Vector3.new(0.45, 0.45, 0.45)
+			p.Parent = auraModel
+			table.insert(auraParticles, {
+				part = p,
+				phase = (i / Config.ParticleCount),
+				angle = i * 2.39996,
+				distRatio = 0.2 + ((i * 37) % 75) / 100,
+				speed = 0.35 + ((i * 13) % 25) / 100,
+			})
+		end
 	end
 
 	auraModel.Parent = workspace
@@ -194,6 +348,17 @@ local function ensureAuraRing(character, radius)
 		local spokePos = centerPos + dir * (radius * 0.5) + Vector3.new(0, 0.05, 0)
 		spoke.Size = Vector3.new(0.22, 0.08, radius * 0.92)
 		spoke.CFrame = CFrame.lookAt(spokePos, spokePos + dir)
+	end
+
+	local t = os.clock()
+	for _, item in ipairs(auraParticles) do
+		local progress = (t * item.speed + item.phase) % 1
+		local height = progress * 14
+		local r = radius * item.distRatio
+		local a = item.angle + t * 0.45
+		local pPos = centerPos + Vector3.new(math.cos(a) * r, height, math.sin(a) * r)
+		item.part.CFrame = CFrame.new(pPos)
+		item.part.Transparency = 0.15 + progress * 0.75
 	end
 end
 
@@ -446,7 +611,7 @@ local function refreshEsp()
 	end
 end
 
--- Menu UI gọn nhẹ (2 mục: Farm / Lặt vặt)
+-- Menu UI gọn nhẹ (nút bật/tắt menu + thanh tab dọc bên trái có thể vuốt)
 local function buildMenu()
 	local gui = LocalPlayer:WaitForChild("PlayerGui")
 	local old = gui:FindFirstChild("NoxassHubMenu")
@@ -459,9 +624,25 @@ local function buildMenu()
 	screenGui.ResetOnSpawn = false
 	screenGui.Parent = gui
 
+	-- Nút UI nổi để tắt/mở menu
+	local toggleMenuBtn = Instance.new("TextButton")
+	toggleMenuBtn.Name = "ToggleMenuBtn"
+	toggleMenuBtn.Size = UDim2.new(0, 118, 0, 34)
+	toggleMenuBtn.Position = UDim2.new(0.04, 0, 0.16, 0)
+	toggleMenuBtn.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+	toggleMenuBtn.BorderColor3 = Color3.fromRGB(220, 20, 35)
+	toggleMenuBtn.BorderSizePixel = 2
+	toggleMenuBtn.TextColor3 = Color3.fromRGB(255, 70, 85)
+	toggleMenuBtn.Font = Enum.Font.GothamBlack
+	toggleMenuBtn.TextSize = 12
+	toggleMenuBtn.Text = "MENU: BẬT"
+	toggleMenuBtn.Active = true
+	toggleMenuBtn.Draggable = true
+	toggleMenuBtn.Parent = screenGui
+
 	local main = Instance.new("Frame")
-	main.Size = UDim2.new(0, 310, 0, 285)
-	main.Position = UDim2.new(0.04, 0, 0.25, 0)
+	main.Size = UDim2.new(0, 345, 0, 305)
+	main.Position = UDim2.new(0.04, 0, 0.23, 0)
 	main.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
 	main.BorderColor3 = Color3.fromRGB(220, 20, 35)
 	main.BorderSizePixel = 2
@@ -471,7 +652,7 @@ local function buildMenu()
 
 	local title = Instance.new("TextLabel")
 	title.Size = UDim2.new(1, -10, 0, 34)
-	title.Position = UDim2.new(0, 5, 0, 0)
+	title.Position = UDim2.new(0, 8, 0, 0)
 	title.BackgroundTransparency = 1
 	title.Text = "NOXASS HUB  |  V4 AURA"
 	title.TextColor3 = Color3.fromRGB(255, 65, 80)
@@ -480,42 +661,58 @@ local function buildMenu()
 	title.TextXAlignment = Enum.TextXAlignment.Left
 	title.Parent = main
 
-	local tabFarmBtn = Instance.new("TextButton")
-	tabFarmBtn.Size = UDim2.new(0.5, -8, 0, 30)
-	tabFarmBtn.Position = UDim2.new(0, 6, 0, 38)
-	tabFarmBtn.BackgroundColor3 = Color3.fromRGB(150, 18, 28)
-	tabFarmBtn.TextColor3 = Color3.new(1, 1, 1)
-	tabFarmBtn.Font = Enum.Font.GothamBold
-	tabFarmBtn.TextSize = 13
-	tabFarmBtn.Text = "Farm"
-	tabFarmBtn.Parent = main
+	-- Thanh thẳng nằm bên trái menu, dài hơn & có thể vuốt
+	local sideScroll = Instance.new("ScrollingFrame")
+	sideScroll.Name = "SideTabBar"
+	sideScroll.Size = UDim2.new(0, 96, 1, -44)
+	sideScroll.Position = UDim2.new(0, 6, 0, 38)
+	sideScroll.BackgroundColor3 = Color3.fromRGB(21, 21, 26)
+	sideScroll.BorderColor3 = Color3.fromRGB(95, 20, 28)
+	sideScroll.ScrollBarThickness = 4
+	sideScroll.CanvasSize = UDim2.new(0, 0, 0, 340)
+	sideScroll.ScrollingDirection = Enum.ScrollingDirection.Y
+	sideScroll.Parent = main
 
-	local tabMiscBtn = Instance.new("TextButton")
-	tabMiscBtn.Size = UDim2.new(0.5, -8, 0, 30)
-	tabMiscBtn.Position = UDim2.new(0.5, 2, 0, 38)
-	tabMiscBtn.BackgroundColor3 = Color3.fromRGB(32, 32, 38)
-	tabMiscBtn.TextColor3 = Color3.new(1, 1, 1)
-	tabMiscBtn.Font = Enum.Font.GothamBold
-	tabMiscBtn.TextSize = 13
-	tabMiscBtn.Text = "Lặt vặt"
-	tabMiscBtn.Parent = main
+	local sideLayout = Instance.new("UIListLayout")
+	sideLayout.Padding = UDim.new(0, 6)
+	sideLayout.Parent = sideScroll
 
-	local farmPage = Instance.new("Frame")
-	farmPage.Size = UDim2.new(1, -12, 1, -78)
-	farmPage.Position = UDim2.new(0, 6, 0, 74)
+	local function makeSideTab(text, active)
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(1, -8, 0, 96)
+		b.BackgroundColor3 = active and Color3.fromRGB(150, 18, 28) or Color3.fromRGB(32, 32, 38)
+		b.BorderColor3 = Color3.fromRGB(120, 20, 30)
+		b.TextColor3 = Color3.new(1, 1, 1)
+		b.Font = Enum.Font.GothamBold
+		b.TextSize = 13
+		b.Text = text
+		b.Parent = sideScroll
+		return b
+	end
+
+	local tabFarmBtn = makeSideTab("Farm", true)
+	local tabMiscBtn = makeSideTab("Lặt vặt", false)
+
+	local farmPage = Instance.new("ScrollingFrame")
+	farmPage.Size = UDim2.new(1, -114, 1, -44)
+	farmPage.Position = UDim2.new(0, 108, 0, 38)
 	farmPage.BackgroundTransparency = 1
+	farmPage.ScrollBarThickness = 4
+	farmPage.CanvasSize = UDim2.new(0, 0, 0, 270)
 	farmPage.Parent = main
 
-	local miscPage = Instance.new("Frame")
-	miscPage.Size = UDim2.new(1, -12, 1, -78)
-	miscPage.Position = UDim2.new(0, 6, 0, 74)
+	local miscPage = Instance.new("ScrollingFrame")
+	miscPage.Size = UDim2.new(1, -114, 1, -44)
+	miscPage.Position = UDim2.new(0, 108, 0, 38)
 	miscPage.BackgroundTransparency = 1
+	miscPage.ScrollBarThickness = 4
+	miscPage.CanvasSize = UDim2.new(0, 0, 0, 300)
 	miscPage.Visible = false
 	miscPage.Parent = main
 
 	local function makeBtn(parent, y, text, onClick)
 		local b = Instance.new("TextButton")
-		b.Size = UDim2.new(1, 0, 0, 34)
+		b.Size = UDim2.new(1, -6, 0, 34)
 		b.Position = UDim2.new(0, 0, 0, y)
 		b.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
 		b.BorderColor3 = Color3.fromRGB(90, 20, 28)
@@ -541,12 +738,17 @@ local function buildMenu()
 		b.Text = "Đánh cả người chơi: " .. (Config.AttackPlayers and "BẬT" or "TẮT")
 	end)
 
-	makeBtn(farmPage, 84, "Bay tới NPC nhiệm vụ (theo Lv)", function()
+	local farmLvBtn = makeBtn(farmPage, 84, "Farm Lv: TẮT", function(b)
+		Config.FarmLevel = not Config.FarmLevel
+		b.Text = "Farm Lv: " .. (Config.FarmLevel and "BẬT" or "TẮT")
+	end)
+
+	makeBtn(farmPage, 126, "Bay tới NPC nhiệm vụ (theo Lv)", function()
 		local q = getQuestForLevel(getPlayerLevel())
 		teleportToPos(q.NpcPos)
 	end)
 
-	makeBtn(farmPage, 126, "Bay tới khu vực nhiệm vụ (theo Lv)", function()
+	makeBtn(farmPage, 168, "Bay tới khu vực nhiệm vụ (theo Lv)", function()
 		local q = getQuestForLevel(getPlayerLevel())
 		teleportToPos(q.AreaPos)
 	end)
@@ -561,30 +763,17 @@ local function buildMenu()
 	end)
 
 	local espMenuFrame = Instance.new("Frame")
-	espMenuFrame.Size = UDim2.new(1, 0, 0, 152)
-	espMenuFrame.Position = UDim2.new(0, 0, 0, 42)
+	espMenuFrame.Size = UDim2.new(1, -6, 0, 125)
+	espMenuFrame.Position = UDim2.new(0, 0, 0, 78)
 	espMenuFrame.BackgroundColor3 = Color3.fromRGB(22, 22, 27)
 	espMenuFrame.BorderColor3 = Color3.fromRGB(220, 20, 35)
 	espMenuFrame.Visible = false
 	espMenuFrame.Parent = miscPage
 
-	makeBtn(miscPage, 42, "Chọn loại ESP ▾", function(b)
+	local chooseEspBtn = makeBtn(miscPage, 40, "Chọn loại ESP ▾", function(b)
 		espMenuFrame.Visible = not espMenuFrame.Visible
 		b.Text = espMenuFrame.Visible and "Chọn loại ESP ▴" or "Chọn loại ESP ▾"
 	end)
-
-	-- Dời nút chọn ESP lên trên frame con để không bị che
-	local chooseEspBtn = miscPage:FindFirstChildOfClass("TextButton")
-	for _, child in ipairs(miscPage:GetChildren()) do
-		if child:IsA("TextButton") and string.find(child.Text, "ESP") and child ~= espToggleBtn then
-			chooseEspBtn = child
-		end
-	end
-	if chooseEspBtn then
-		chooseEspBtn.Position = UDim2.new(0, 0, 0, 40)
-		espMenuFrame.Position = UDim2.new(0, 0, 0, 78)
-		espMenuFrame.Size = UDim2.new(1, 0, 0, 125)
-	end
 
 	local espOptions = {
 		{ Key = "Player", Label = "ESP Người chơi" },
@@ -612,6 +801,15 @@ local function buildMenu()
 		end)
 	end
 
+	local function setMenuVisible(state)
+		main.Visible = state
+		toggleMenuBtn.Text = main.Visible and "MENU: BẬT" or "MENU: TẮT"
+	end
+
+	toggleMenuBtn.MouseButton1Click:Connect(function()
+		setMenuVisible(not main.Visible)
+	end)
+
 	tabFarmBtn.MouseButton1Click:Connect(function()
 		farmPage.Visible = true
 		miscPage.Visible = false
@@ -631,7 +829,7 @@ local function buildMenu()
 			return
 		end
 		if input.KeyCode == Config.MenuKey then
-			main.Visible = not main.Visible
+			setMenuVisible(not main.Visible)
 		end
 	end)
 end
@@ -649,6 +847,7 @@ end)
 
 -- Dọn vòng aura khi respawn
 LocalPlayer.CharacterAdded:Connect(function()
+	lockedRadius = nil
 	destroyAura()
 end)
 
@@ -656,5 +855,6 @@ buildMenu()
 
 RunService.Heartbeat:Connect(function()
 	performKillAura()
+	stepFarmLevel()
 	refreshEsp()
 end)
