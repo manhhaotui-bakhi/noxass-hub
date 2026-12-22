@@ -17,6 +17,7 @@ local Config = {
 	BuddhaRadiusMultiplier = 2.2, -- x2.2 vùng khi bật Buddha Kill Aura
 	BuddhaCooldownDivisor = 2,    -- Càng thấp càng mạnh -> chia 2
 	BuddhaDoubleHit = true,       -- Gửi thêm 1 lượt hit nhẹ (client-side burst)
+	HideAuraKeepRing = false,     -- Ẩn kill aura, chỉ giữ 1 vòng tròn đỏ ngoài cùng mỏng mỏng
 	AutoChest = false,
 	UltimateSpeed = false,
 	UltimateMultiplier = 2.35, -- +135% tốc độ (1 + 1.35)
@@ -95,28 +96,32 @@ local function getEffectiveSpeed(baseSpeed)
 	return speed
 end
 
--- Áp dụng Ultimate Speed (+135%) trực tiếp lên tốc độ chạy & lướt của nhân vật
+-- Áp dụng Ultimate Speed (+135%) trực tiếp lên tốc độ chạy & lướt của nhân vật (chống game reset WalkSpeed)
 local function applyUltimateSpeed(dt)
 	local char = LocalPlayer.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
 	local root = char and char:FindFirstChild("HumanoidRootPart")
-	if not hum or hum.Health <= 0 then
+	if not hum or not root or hum.Health <= 0 then
 		return
 	end
 
 	if Config.UltimateSpeed then
 		local targetWalk = Config.BaseWalkSpeed * Config.UltimateMultiplier
-		if math.abs(hum.WalkSpeed - targetWalk) > 0.5 then
-			hum.WalkSpeed = targetWalk
-		end
+		hum.WalkSpeed = targetWalk
 
-		-- Hỗ trợ lướt nhẹ khi giữ phím/joystick di chuyển để cảm nhận rõ +135%
-		if root and hum.MoveDirection.Magnitude > 0.1 then
-			local boostVel = hum.MoveDirection * (targetWalk - Config.BaseWalkSpeed)
-			root.AssemblyLinearVelocity = Vector3.new(boostVel.X, root.AssemblyLinearVelocity.Y, boostVel.Z)
+		local moveDir = hum.MoveDirection
+		if moveDir.Magnitude > 0.05 then
+			local extraSpeed = targetWalk - Config.BaseWalkSpeed
+			local step = extraSpeed * math.clamp(dt or 0.016, 0, 0.05)
+			local flatDir = Vector3.new(moveDir.X, 0, moveDir.Z)
+			if flatDir.Magnitude > 0.001 then
+				flatDir = flatDir.Unit
+				root.CFrame = root.CFrame + flatDir * step
+				root.AssemblyLinearVelocity = Vector3.new(flatDir.X * targetWalk, root.AssemblyLinearVelocity.Y, flatDir.Z * targetWalk)
+			end
 		end
 	else
-		if hum.WalkSpeed > Config.BaseWalkSpeed + 1 and hum.WalkSpeed <= Config.BaseWalkSpeed * Config.UltimateMultiplier + 2 then
+		if hum.WalkSpeed > Config.BaseWalkSpeed + 1 and hum.WalkSpeed <= Config.BaseWalkSpeed * Config.UltimateMultiplier + 4 then
 			hum.WalkSpeed = Config.BaseWalkSpeed
 		end
 	end
@@ -372,10 +377,27 @@ local function ensureAuraRing(character, radius)
 	local diameter = radius * 2
 	local centerPos = Vector3.new(root.Position.X, footY, root.Position.Z)
 
+	-- Chế độ ẩn kill aura: chỉ giữ 1 vòng tròn đỏ ngoài cùng mỏng mỏng
+	if Config.HideAuraKeepRing then
+		auraCore.Transparency = 1
+		auraBorder.Size = Vector3.new(0.05, diameter + 1.4, diameter + 1.4)
+		auraBorder.Transparency = 0.22
+		auraBorder.CFrame = CFrame.new(centerPos - Vector3.new(0, 0.03, 0)) * CFrame.Angles(0, 0, math.rad(90))
+		for _, spoke in ipairs(auraSpokes) do
+			spoke.Transparency = 1
+		end
+		for _, item in ipairs(auraParticles) do
+			item.part.Transparency = 1
+		end
+		return
+	end
+
 	-- 3 lớp vùng (Core / Border / Spokes) đều scale theo radius (đã x2.2 khi bật BuddhaAura)
+	auraCore.Transparency = 0.12
 	auraCore.Size = Vector3.new(0.16, diameter, diameter)
 	auraCore.CFrame = CFrame.new(centerPos) * CFrame.Angles(0, 0, math.rad(90))
 
+	auraBorder.Transparency = 0.15
 	auraBorder.Size = Vector3.new(0.24, diameter + 1.4, diameter + 1.4)
 	auraBorder.CFrame = CFrame.new(centerPos - Vector3.new(0, 0.03, 0)) * CFrame.Angles(0, 0, math.rad(90))
 
@@ -385,6 +407,7 @@ local function ensureAuraRing(character, radius)
 		local angle = spin + (math.pi * 0.5 * (i - 1))
 		local dir = Vector3.new(math.cos(angle), 0, math.sin(angle))
 		local spokePos = centerPos + dir * (radius * 0.5) + Vector3.new(0, 0.05, 0)
+		spoke.Transparency = 0.35
 		spoke.Size = Vector3.new(0.22, 0.08, radius * 0.92)
 		spoke.CFrame = CFrame.lookAt(spokePos, spokePos + dir)
 	end
@@ -537,7 +560,7 @@ local function performKillAura()
 	end
 end
 
--- Hệ thống ESP rõ chữ, ít lag (Lặt vặt)
+-- Hệ thống ESP full map rõ chữ (Lặt vặt)
 local function ensureEspFolder()
 	local gui = LocalPlayer:FindFirstChild("PlayerGui")
 	if not gui then
@@ -571,7 +594,7 @@ local function addEspTag(adornee, text, color)
 	billboard.Size = UDim2.new(0, 175, 0, 26)
 	billboard.StudsOffset = Vector3.new(0, 2.8, 0)
 	billboard.AlwaysOnTop = true
-	billboard.MaxDistance = 2500
+	billboard.MaxDistance = 15000
 	billboard.Parent = folder
 
 	local label = Instance.new("TextLabel")
@@ -587,7 +610,7 @@ end
 
 local function refreshEsp()
 	local now = os.clock()
-	if now - lastEspUpdate < 0.5 then
+	if now - lastEspUpdate < 0.75 then
 		return
 	end
 	lastEspUpdate = now
@@ -599,7 +622,6 @@ local function refreshEsp()
 
 	local myChar = LocalPlayer.Character
 	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-	local count = 0
 
 	if Config.ESP.Player then
 		for _, plr in ipairs(Players:GetPlayers()) do
@@ -615,26 +637,21 @@ local function refreshEsp()
 		local enemies = workspace:FindFirstChild("Enemies")
 		if enemies then
 			for _, mob in ipairs(enemies:GetChildren()) do
-				if count >= 45 then break end
 				local hum = mob:FindFirstChildOfClass("Humanoid")
 				local hrp = mob:FindFirstChild("HumanoidRootPart")
 				if hum and hum.Health > 0 and hrp then
 					local dist = myRoot and math.floor((hrp.Position - myRoot.Position).Magnitude) or 0
 					addEspTag(hrp, "[MOB] " .. mob.Name .. " (" .. dist .. "m)", Color3.fromRGB(255, 170, 70))
-					count += 1
 				end
 			end
 		end
 	end
 
 	if Config.ESP.Chest then
-		local chestCount = 0
 		for _, obj in ipairs(workspace:GetDescendants()) do
-			if chestCount >= 35 then break end
 			if isSpawnedChest(obj) then
 				local dist = myRoot and math.floor((obj.Position - myRoot.Position).Magnitude) or 0
 				addEspTag(obj, "[CHEST] (" .. dist .. "m)", Color3.fromRGB(255, 225, 80))
-				chestCount += 1
 			end
 		end
 	end
@@ -754,7 +771,7 @@ local function buildMenu()
 	farmPage.Position = UDim2.new(0, 108, 0, 38)
 	farmPage.BackgroundTransparency = 1
 	farmPage.ScrollBarThickness = 4
-	farmPage.CanvasSize = UDim2.new(0, 0, 0, 250)
+	farmPage.CanvasSize = UDim2.new(0, 0, 0, 295)
 	farmPage.Parent = main
 
 	local miscPage = Instance.new("ScrollingFrame")
@@ -783,7 +800,7 @@ local function buildMenu()
 		return b
 	end
 
-	-- Mục Farm (Kill Aura + Đánh cả người chơi + Ultimate Speed + Buddha Kill Aura)
+	-- Mục Farm (Kill Aura + Đánh cả người chơi + Ultimate Speed + Buddha Kill Aura + Ẩn Kill Aura)
 	local auraBtn = makeBtn(farmPage, 0, "Kill Aura: BẬT", function(b)
 		Config.Enabled = not Config.Enabled
 		b.Text = "Kill Aura: " .. (Config.Enabled and "BẬT" or "TẮT")
@@ -802,6 +819,11 @@ local function buildMenu()
 	local buddhaBtn = makeBtn(farmPage, 126, "Buddha Kill Aura (x2.2): TẮT", function(b)
 		Config.BuddhaAura = not Config.BuddhaAura
 		b.Text = "Buddha Kill Aura (x2.2): " .. (Config.BuddhaAura and "BẬT" or "TẮT")
+	end)
+
+	local hideAuraBtn = makeBtn(farmPage, 168, "Ẩn Kill Aura (Viền đỏ): TẮT", function(b)
+		Config.HideAuraKeepRing = not Config.HideAuraKeepRing
+		b.Text = "Ẩn Kill Aura (Viền đỏ): " .. (Config.HideAuraKeepRing and "BẬT" or "TẮT")
 	end)
 
 	-- Mục Lặt vặt
