@@ -1,4 +1,4 @@
--- Blox Fruits Kill Aura + Demon V4 Ground Aura (Slope-Aligned) + Menu (Farm / Lặt vặt) + Auto Farm
+-- Blox Fruits Kill Aura + Demon V4 Ground Aura + Menu (Farm / Lặt vặt) + Auto Farm
 -- Đặt ở LocalScript (StarterPlayerScripts) hoặc chạy qua executor
 
 local Players = game:GetService("Players")
@@ -15,10 +15,9 @@ local Config = {
 	AttackPlayers = false,
 	AutoFarm = false,
 	FarmSpeed = 32,
-	FarmHoverHeight = 12,
 	RadiusMultiplier = 7,
 	FallbackRadius = 84,
-	AttackCooldown = 0.0004,
+	AttackCooldown = 0.0001,
 	ToggleKey = Enum.KeyCode.K,
 	MenuKey = Enum.KeyCode.RightShift,
 	ShowAuraRing = true,
@@ -41,7 +40,6 @@ local auraSpokes = {}
 local auraParticles = {}
 local lockedRadius = nil
 local lockedFootY = nil
-local lockedNormal = Vector3.new(0, 1, 0)
 local espFolder = nil
 local lastEspUpdate = 0
 local lastQuestCheck = 0
@@ -78,8 +76,7 @@ local function getQuestForLevel(lv)
 	return chosen
 end
 
--- Bay mượt mô phỏng kiểu FlyGui (giữ ổn định, không rơi, tốc độ 30-35)
-local function flyTowardsPos(targetPos, dt)
+local function moveTowardsPos(targetPos, dt)
 	local char = LocalPlayer.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -87,12 +84,11 @@ local function flyTowardsPos(targetPos, dt)
 		return
 	end
 
-	local goal = targetPos
+	local goal = targetPos + Vector3.new(0, 3, 0)
 	local delta = goal - hrp.Position
 	local dist = delta.Magnitude
 	if dist <= 1.5 then
 		hrp.AssemblyLinearVelocity = Vector3.zero
-		hrp.AssemblyAngularVelocity = Vector3.zero
 		return
 	end
 
@@ -102,8 +98,7 @@ local function flyTowardsPos(targetPos, dt)
 
 	hum.PlatformStand = false
 	hrp.AssemblyLinearVelocity = Vector3.zero
-	hrp.AssemblyAngularVelocity = Vector3.zero
-	hrp.CFrame = CFrame.new(hrp.Position + dir * step, hrp.Position + dir * step + Vector3.new(dir.X, 0, dir.Z))
+	hrp.CFrame = CFrame.new(hrp.Position + dir * step)
 end
 
 local function getCurrentQuestTitle()
@@ -168,12 +163,11 @@ local function stepAutoFarm(dt)
 	local questText = getCurrentQuestTitle()
 	local now = os.clock()
 
-	-- Chưa có nhiệm vụ -> bay mượt kiểu FlyGui tới NPC nhận nhiệm vụ
+	-- Chưa có nhiệm vụ -> bay từ từ về NPC nhận nhiệm vụ
 	if not questText then
-		local npcGoal = entry.NpcPos + Vector3.new(0, 3, 0)
-		local distNpc = (root.Position - npcGoal).Magnitude
-		if distNpc > 8 then
-			flyTowardsPos(npcGoal, dt)
+		local distNpc = (root.Position - entry.NpcPos).Magnitude
+		if distNpc > 10 then
+			moveTowardsPos(entry.NpcPos, dt)
 		else
 			root.AssemblyLinearVelocity = Vector3.zero
 			if now - lastQuestCheck > 1.4 then
@@ -184,14 +178,13 @@ local function stepAutoFarm(dt)
 		return
 	end
 
-	-- Đã có nhiệm vụ -> bay mượt lên trên đầu mob nhiệm vụ để Kill Aura bào từ trên cao
+	-- Đã có nhiệm vụ -> bay từ từ lên đầu mob nhiệm vụ để Kill Aura bào
 	local mob, mobHrp = findQuestMob(entry.MobName)
 	if mob and mobHrp then
-		local hoverPos = mobHrp.Position + Vector3.new(0, Config.FarmHoverHeight, 0)
-		flyTowardsPos(hoverPos, dt)
+		local hoverPos = mobHrp.Position + Vector3.new(0, 7.5, 0)
+		moveTowardsPos(hoverPos, dt)
 	else
-		local areaHover = entry.AreaPos + Vector3.new(0, Config.FarmHoverHeight, 0)
-		flyTowardsPos(areaHover, dt)
+		moveTowardsPos(entry.AreaPos, dt)
 	end
 end
 
@@ -214,19 +207,17 @@ local function getCharacterRadius(character)
 	return lockedRadius
 end
 
--- Lấy cao độ mặt đất/mặt nước VÀ vector pháp tuyến (để vòng nghiêng theo dốc 35°, 45°...)
-local function getGroundInfo(character, root)
+local function getFootY(character, root)
 	local rayParams = RaycastParams.new()
 	rayParams.FilterType = Enum.RaycastFilterType.Exclude
 	rayParams.FilterDescendantsInstances = { character, auraModel }
 
-	local hit = workspace:Raycast(root.Position + Vector3.new(0, 3, 0), Vector3.new(0, -180, 0), rayParams)
+	-- Dò mặt đất / bề mặt bên dưới (bao gồm cả mặt nước biển nếu có part nước)
+	local hit = workspace:Raycast(root.Position + Vector3.new(0, 2, 0), Vector3.new(0, -180, 0), rayParams)
 	local targetY = nil
-	local targetNormal = Vector3.new(0, 1, 0)
 
 	if hit then
 		targetY = hit.Position.Y + 0.08
-		targetNormal = hit.Normal
 	end
 
 	-- Kiểm tra Terrain Water gần mặt biển
@@ -237,14 +228,12 @@ local function getGroundInfo(character, root)
 			local waterY = waterProbe.Position.Y + 0.1
 			if not targetY or waterY >= targetY - 1.5 then
 				targetY = waterY
-				targetNormal = Vector3.new(0, 1, 0)
 			end
 		elseif root.Position.Y <= 12 and (not targetY or math.abs(root.Position.Y - 0) < math.abs(root.Position.Y - targetY)) then
 			local hum = character and character:FindFirstChildOfClass("Humanoid")
 			local state = hum and hum:GetState()
 			if state == Enum.HumanoidStateType.Swimming then
 				targetY = 0.1
-				targetNormal = Vector3.new(0, 1, 0)
 			end
 		end
 	end
@@ -255,22 +244,14 @@ local function getGroundInfo(character, root)
 		targetY = root.Position.Y - hip - (root.Size.Y * 0.5)
 	end
 
+	-- Khóa mượt độ cao để nhảy/bay không bị giật
 	if not lockedFootY then
 		lockedFootY = targetY
 	else
-		lockedFootY = lockedFootY + (targetY - lockedFootY) * 0.28
+		lockedFootY = lockedFootY + (targetY - lockedFootY) * 0.25
 	end
 
-	lockedNormal = lockedNormal:Lerp(targetNormal, 0.25).Unit
-	return lockedFootY, lockedNormal
-end
-
-local function makePlaneBasis(normal)
-	local axis = normal.Unit
-	local ref = math.abs(axis:Dot(Vector3.new(0, 0, 1))) > 0.92 and Vector3.new(1, 0, 0) or Vector3.new(0, 0, 1)
-	local rightVec = axis:Cross(ref).Unit
-	local forwardVec = rightVec:Cross(axis).Unit
-	return axis, rightVec, forwardVec
+	return lockedFootY
 end
 
 local function destroyAura()
@@ -283,7 +264,6 @@ local function destroyAura()
 	auraSpokes = {}
 	auraParticles = {}
 	lockedFootY = nil
-	lockedNormal = Vector3.new(0, 1, 0)
 end
 
 local function ensureAuraRing(character, radius)
@@ -327,7 +307,7 @@ local function ensureAuraRing(character, radius)
 		auraBorder.CastShadow = false
 		auraBorder.Parent = auraModel
 
-		-- 4 tia mảnh xoay nhẹ kiểu quỷ V4
+		-- 4 tia mảnh xoay nhẹ kiểu quỷ V4 (không spawn particle nên không lag)
 		for i = 1, 4 do
 			local spoke = Instance.new("Part")
 			spoke.Name = "AuraSpoke_" .. i
@@ -341,7 +321,7 @@ local function ensureAuraRing(character, radius)
 			table.insert(auraSpokes, spoke)
 		end
 
-		-- Hạt đỏ & đen bay lên trong vùng (pool cố định, không lag)
+		-- Hạt đỏ & đen bay lên trong vùng (pool cố định, tăng thêm xíu, không lag)
 		for i = 1, Config.ParticleCount do
 			local isDark = (i % 3 == 0)
 			local p = Instance.new("Part")
@@ -368,28 +348,23 @@ local function ensureAuraRing(character, radius)
 
 	auraModel.Parent = workspace
 
-	local footY, normal = getGroundInfo(character, root)
-	local normalAxis, planeRight, planeForward = makePlaneBasis(normal)
+	local footY = getFootY(character, root)
 	local diameter = radius * 2
 	local centerPos = Vector3.new(root.Position.X, footY, root.Position.Z)
 
-	-- Cylinder trong Roblox có mặt tròn vuông góc với trục X -> gán RightVector = normalAxis
-	local alignedCFrame = CFrame.fromMatrix(centerPos, normalAxis, planeRight, planeForward)
-	local borderCFrame = CFrame.fromMatrix(centerPos - normalAxis * 0.03, normalAxis, planeRight, planeForward)
-
 	auraCore.Size = Vector3.new(0.16, diameter, diameter)
-	auraCore.CFrame = alignedCFrame
+	auraCore.CFrame = CFrame.new(centerPos) * CFrame.Angles(0, 0, math.rad(90))
 
 	auraBorder.Size = Vector3.new(0.24, diameter + 1.4, diameter + 1.4)
-	auraBorder.CFrame = borderCFrame
+	auraBorder.CFrame = CFrame.new(centerPos - Vector3.new(0, 0.03, 0)) * CFrame.Angles(0, 0, math.rad(90))
 
 	local spin = os.clock() * 1.15
 	for i, spoke in ipairs(auraSpokes) do
 		local angle = spin + (math.pi * 0.5 * (i - 1))
-		local dir = (planeRight * math.cos(angle) + planeForward * math.sin(angle)).Unit
-		local spokePos = centerPos + dir * (radius * 0.5) + normalAxis * 0.05
+		local dir = Vector3.new(math.cos(angle), 0, math.sin(angle))
+		local spokePos = centerPos + dir * (radius * 0.5) + Vector3.new(0, 0.05, 0)
 		spoke.Size = Vector3.new(0.22, 0.08, radius * 0.92)
-		spoke.CFrame = CFrame.lookAt(spokePos, spokePos + dir, normalAxis)
+		spoke.CFrame = CFrame.lookAt(spokePos, spokePos + dir)
 	end
 
 	local t = os.clock()
@@ -398,8 +373,7 @@ local function ensureAuraRing(character, radius)
 		local height = progress * 16
 		local r = radius * item.distRatio
 		local a = item.angle + t * 0.48
-		local planeOffset = planeRight * (math.cos(a) * r) + planeForward * (math.sin(a) * r)
-		local pPos = centerPos + planeOffset + normalAxis * height
+		local pPos = centerPos + Vector3.new(math.cos(a) * r, height, math.sin(a) * r)
 		item.part.CFrame = CFrame.new(pPos)
 		item.part.Transparency = (item.isDark and 0.1 or 0.15) + progress * 0.72
 	end
@@ -534,30 +508,6 @@ local function performKillAura()
 	end
 end
 
--- Kiểm tra rương có thực sự đang spawn (không ẩn/chưa spawn)
-local function isSpawnedChest(part)
-	if not part or not part:IsA("BasePart") then
-		return false
-	end
-	if not string.find(string.lower(part.Name), "chest") then
-		return false
-	end
-	if part.Transparency >= 0.95 then
-		return false
-	end
-	if part.Size.Magnitude < 0.5 then
-		return false
-	end
-	local model = part:FindFirstAncestorOfClass("Model")
-	if model and model:GetAttribute("IsDisabled") == true then
-		return false
-	end
-	if part:FindFirstChildOfClass("TouchTransmitter") == nil and part.CanTouch == false then
-		return false
-	end
-	return true
-end
-
 -- Hệ thống ESP nhẹ (Lặt vặt)
 local function ensureEspFolder()
 	local gui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
@@ -646,7 +596,7 @@ local function refreshEsp()
 
 	if Config.ESP.Chest then
 		for _, obj in ipairs(workspace:GetDescendants()) do
-			if isSpawnedChest(obj) then
+			if obj:IsA("BasePart") and string.find(string.lower(obj.Name), "chest") then
 				local dist = myRoot and math.floor((obj.Position - myRoot.Position).Magnitude) or 0
 				addEspTag(obj, "[CHEST] (" .. dist .. "m)", Color3.fromRGB(255, 225, 80))
 			end
@@ -794,7 +744,7 @@ local function buildMenu()
 		return b
 	end
 
-	-- Mục Farm
+	-- Mục Farm (đã bỏ 2 nút nhận nv lẻ, gộp thẳng vào Auto Farm)
 	local auraBtn = makeBtn(farmPage, 0, "Kill Aura: BẬT", function(b)
 		Config.Enabled = not Config.Enabled
 		b.Text = "Kill Aura: " .. (Config.Enabled and "BẬT" or "TẮT")
