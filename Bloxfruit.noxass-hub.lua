@@ -1,4 +1,4 @@
--- Blox Fruits Kill Aura + Demon V4 Ground Aura + Menu (Farm / Lặt vặt) + Farm Lv
+-- Blox Fruits Kill Aura + Demon V4 Ground Aura + Menu (Farm / Lặt vặt) + Auto Farm
 -- Đặt ở LocalScript (StarterPlayerScripts) hoặc chạy qua executor
 
 local Players = game:GetService("Players")
@@ -13,14 +13,15 @@ local LocalPlayer = Players.LocalPlayer
 local Config = {
 	Enabled = true,
 	AttackPlayers = false,
-	FarmLevel = false,
+	AutoFarm = false,
+	FarmSpeed = 32,
 	RadiusMultiplier = 7.5,
 	FallbackRadius = 45,
-	AttackCooldown = 0.003,
+	AttackCooldown = 0.0005,
 	ToggleKey = Enum.KeyCode.K,
 	MenuKey = Enum.KeyCode.RightShift,
 	ShowAuraRing = true,
-	ParticleCount = 14,
+	ParticleCount = 26,
 	ESP = {
 		Enabled = false,
 		Player = true,
@@ -44,7 +45,7 @@ local lastEspUpdate = 0
 local lastQuestCheck = 0
 local activeQuest = nil
 
--- Bảng mốc nhiệm vụ cơ bản theo Level (hỗ trợ bay tới NPC / khu vực nhận nhiệm vụ & Farm Lv)
+-- Bảng mốc nhiệm vụ cơ bản theo Level (dùng cho Auto Farm)
 local QuestTable = {
 	{ MinLv = 1, Name = "Bandit Quest Giver", QuestName = "BanditQuest1", QuestId = 1, MobName = "Bandit", NpcPos = Vector3.new(1059, 16, 1544), AreaPos = Vector3.new(1145, 16, 1489) },
 	{ MinLv = 15, Name = "Monkey Quest Giver", QuestName = "BugQuest1", QuestId = 1, MobName = "Monkey", NpcPos = Vector3.new(-1598, 36, 153), AreaPos = Vector3.new(-1520, 36, 120) },
@@ -75,14 +76,29 @@ local function getQuestForLevel(lv)
 	return chosen
 end
 
-local function teleportToPos(pos)
+local function moveTowardsPos(targetPos, dt)
 	local char = LocalPlayer.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if not hrp then
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	if not hrp or not hum or hum.Health <= 0 then
 		return
 	end
+
+	local goal = targetPos + Vector3.new(0, 3, 0)
+	local delta = goal - hrp.Position
+	local dist = delta.Magnitude
+	if dist <= 1.5 then
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		return
+	end
+
+	local speed = math.clamp(Config.FarmSpeed, 30, 35)
+	local step = math.min(dist, speed * math.max(dt, 0.016))
+	local dir = delta.Unit
+
+	hum.PlatformStand = false
 	hrp.AssemblyLinearVelocity = Vector3.zero
-	hrp.CFrame = CFrame.new(pos + Vector3.new(0, 3, 0))
+	hrp.CFrame = CFrame.new(hrp.Position + dir * step)
 end
 
 local function getCurrentQuestTitle()
@@ -90,8 +106,10 @@ local function getCurrentQuestTitle()
 	local main = gui and gui:FindFirstChild("Main")
 	local questFrame = main and main:FindFirstChild("Quest")
 	if questFrame and questFrame.Visible then
-		local title = questFrame:FindFirstChild("Container") and questFrame.Container:FindFirstChild("QuestTitle") and questFrame.Container.QuestTitle:FindFirstChild("Title")
-		if title and title:IsA("TextLabel") then
+		local container = questFrame:FindFirstChild("Container")
+		local questTitle = container and container:FindFirstChild("QuestTitle")
+		local title = questTitle and questTitle:FindFirstChild("Title")
+		if title and title:IsA("TextLabel") and title.Text ~= "" then
 			return title.Text
 		end
 		return "ACTIVE"
@@ -126,8 +144,8 @@ local function findQuestMob(mobName)
 	return nil
 end
 
-local function stepFarmLevel()
-	if not Config.FarmLevel then
+local function stepAutoFarm(dt)
+	if not Config.AutoFarm then
 		activeQuest = nil
 		return
 	end
@@ -145,29 +163,28 @@ local function stepFarmLevel()
 	local questText = getCurrentQuestTitle()
 	local now = os.clock()
 
-	-- Chưa có nhiệm vụ -> bay về NPC nhận nhiệm vụ
+	-- Chưa có nhiệm vụ -> bay từ từ về NPC nhận nhiệm vụ
 	if not questText then
 		local distNpc = (root.Position - entry.NpcPos).Magnitude
-		if distNpc > 12 then
-			teleportToPos(entry.NpcPos)
-		elseif now - lastQuestCheck > 1.2 then
-			lastQuestCheck = now
-			takeQuest(entry)
+		if distNpc > 10 then
+			moveTowardsPos(entry.NpcPos, dt)
+		else
+			root.AssemblyLinearVelocity = Vector3.zero
+			if now - lastQuestCheck > 1.4 then
+				lastQuestCheck = now
+				takeQuest(entry)
+			end
 		end
 		return
 	end
 
-	-- Đã có nhiệm vụ -> bay lên đầu mob nhiệm vụ để Kill Aura bào
+	-- Đã có nhiệm vụ -> bay từ từ lên đầu mob nhiệm vụ để Kill Aura bào
 	local mob, mobHrp = findQuestMob(entry.MobName)
 	if mob and mobHrp then
 		local hoverPos = mobHrp.Position + Vector3.new(0, 7.5, 0)
-		if (root.Position - hoverPos).Magnitude > 4 then
-			teleportToPos(hoverPos)
-		end
+		moveTowardsPos(hoverPos, dt)
 	else
-		if (root.Position - entry.AreaPos).Magnitude > 14 then
-			teleportToPos(entry.AreaPos)
-		end
+		moveTowardsPos(entry.AreaPos, dt)
 	end
 end
 
@@ -206,7 +223,6 @@ local function getFootY(character, root)
 	-- Kiểm tra Terrain Water gần mặt biển
 	local terrain = workspace:FindFirstChildOfClass("Terrain")
 	if terrain then
-		local samplePos = Vector3.new(root.Position.X, root.Position.Y, root.Position.Z)
 		local waterProbe = workspace:Raycast(Vector3.new(root.Position.X, 60, root.Position.Z), Vector3.new(0, -140, 0), rayParams)
 		if waterProbe and waterProbe.Material == Enum.Material.Water then
 			local waterY = waterProbe.Position.Y + 0.1
@@ -214,7 +230,6 @@ local function getFootY(character, root)
 				targetY = waterY
 			end
 		elseif root.Position.Y <= 12 and (not targetY or math.abs(root.Position.Y - 0) < math.abs(root.Position.Y - targetY)) then
-			-- Fallback mặt biển Blox Fruits thường ở gần Y = 0
 			local hum = character and character:FindFirstChildOfClass("Humanoid")
 			local state = hum and hum:GetState()
 			if state == Enum.HumanoidStateType.Swimming then
@@ -306,25 +321,27 @@ local function ensureAuraRing(character, radius)
 			table.insert(auraSpokes, spoke)
 		end
 
-		-- Hạt đỏ bay lên trong vùng (pool cố định, không lag)
+		-- Hạt đỏ & đen bay lên trong vùng (pool cố định, tăng thêm xíu, không lag)
 		for i = 1, Config.ParticleCount do
+			local isDark = (i % 3 == 0)
 			local p = Instance.new("Part")
 			p.Name = "AuraParticle_" .. i
 			p.Shape = Enum.PartType.Ball
-			p.Material = Enum.Material.Neon
-			p.Color = Color3.fromRGB(255, 30, 45)
-			p.Transparency = 0.25
+			p.Material = isDark and Enum.Material.SmoothPlastic or Enum.Material.Neon
+			p.Color = isDark and Color3.fromRGB(14, 14, 18) or Color3.fromRGB(255, 30, 45)
+			p.Transparency = isDark and 0.15 or 0.25
 			p.Anchored = true
 			p.CanCollide = false
 			p.CastShadow = false
-			p.Size = Vector3.new(0.45, 0.45, 0.45)
+			p.Size = isDark and Vector3.new(0.62, 0.62, 0.62) or Vector3.new(0.48, 0.48, 0.48)
 			p.Parent = auraModel
 			table.insert(auraParticles, {
 				part = p,
+				isDark = isDark,
 				phase = (i / Config.ParticleCount),
 				angle = i * 2.39996,
-				distRatio = 0.2 + ((i * 37) % 75) / 100,
-				speed = 0.35 + ((i * 13) % 25) / 100,
+				distRatio = 0.15 + ((i * 37) % 82) / 100,
+				speed = 0.32 + ((i * 13) % 28) / 100,
 			})
 		end
 	end
@@ -353,12 +370,12 @@ local function ensureAuraRing(character, radius)
 	local t = os.clock()
 	for _, item in ipairs(auraParticles) do
 		local progress = (t * item.speed + item.phase) % 1
-		local height = progress * 14
+		local height = progress * 16
 		local r = radius * item.distRatio
-		local a = item.angle + t * 0.45
+		local a = item.angle + t * 0.48
 		local pPos = centerPos + Vector3.new(math.cos(a) * r, height, math.sin(a) * r)
 		item.part.CFrame = CFrame.new(pPos)
-		item.part.Transparency = 0.15 + progress * 0.75
+		item.part.Transparency = (item.isDark and 0.1 or 0.15) + progress * 0.72
 	end
 end
 
@@ -698,7 +715,7 @@ local function buildMenu()
 	farmPage.Position = UDim2.new(0, 108, 0, 38)
 	farmPage.BackgroundTransparency = 1
 	farmPage.ScrollBarThickness = 4
-	farmPage.CanvasSize = UDim2.new(0, 0, 0, 270)
+	farmPage.CanvasSize = UDim2.new(0, 0, 0, 210)
 	farmPage.Parent = main
 
 	local miscPage = Instance.new("ScrollingFrame")
@@ -727,7 +744,7 @@ local function buildMenu()
 		return b
 	end
 
-	-- Mục Farm
+	-- Mục Farm (đã bỏ 2 nút nhận nv lẻ, gộp thẳng vào Auto Farm)
 	local auraBtn = makeBtn(farmPage, 0, "Kill Aura: BẬT", function(b)
 		Config.Enabled = not Config.Enabled
 		b.Text = "Kill Aura: " .. (Config.Enabled and "BẬT" or "TẮT")
@@ -738,19 +755,9 @@ local function buildMenu()
 		b.Text = "Đánh cả người chơi: " .. (Config.AttackPlayers and "BẬT" or "TẮT")
 	end)
 
-	local farmLvBtn = makeBtn(farmPage, 84, "Farm Lv: TẮT", function(b)
-		Config.FarmLevel = not Config.FarmLevel
-		b.Text = "Farm Lv: " .. (Config.FarmLevel and "BẬT" or "TẮT")
-	end)
-
-	makeBtn(farmPage, 126, "Bay tới NPC nhiệm vụ (theo Lv)", function()
-		local q = getQuestForLevel(getPlayerLevel())
-		teleportToPos(q.NpcPos)
-	end)
-
-	makeBtn(farmPage, 168, "Bay tới khu vực nhiệm vụ (theo Lv)", function()
-		local q = getQuestForLevel(getPlayerLevel())
-		teleportToPos(q.AreaPos)
+	local autoFarmBtn = makeBtn(farmPage, 84, "Auto Farm: TẮT", function(b)
+		Config.AutoFarm = not Config.AutoFarm
+		b.Text = "Auto Farm: " .. (Config.AutoFarm and "BẬT" or "TẮT")
 	end)
 
 	-- Mục Lặt vặt
@@ -853,8 +860,8 @@ end)
 
 buildMenu()
 
-RunService.Heartbeat:Connect(function()
+RunService.Heartbeat:Connect(function(dt)
 	performKillAura()
-	stepFarmLevel()
+	stepAutoFarm(dt)
 	refreshEsp()
 end)
