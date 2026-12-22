@@ -14,6 +14,8 @@ local Config = {
 	Enabled = true,
 	AttackPlayers = false,
 	AutoFarm = false,
+	UltimateSpeed = false,
+	UltimateMultiplier = 2.35, -- +135% tốc độ (1 + 1.35)
 	FarmSpeed = 32,
 	RadiusMultiplier = 7,
 	FallbackRadius = 84,
@@ -44,6 +46,9 @@ local espFolder = nil
 local lastEspUpdate = 0
 local lastQuestCheck = 0
 local activeQuest = nil
+local orbitAngle = 0
+local hadQuestBefore = false
+local questCompletedCooldown = 0
 
 -- Bảng mốc nhiệm vụ cơ bản theo Level (dùng cho Auto Farm)
 local QuestTable = {
@@ -76,6 +81,14 @@ local function getQuestForLevel(lv)
 	return chosen
 end
 
+local function getEffectiveFarmSpeed()
+	local baseSpeed = math.clamp(Config.FarmSpeed, 30, 35)
+	if Config.UltimateSpeed then
+		return baseSpeed * Config.UltimateMultiplier
+	end
+	return baseSpeed
+end
+
 local function moveTowardsPos(targetPos, dt)
 	local char = LocalPlayer.Character
 	local hrp = char and char:FindFirstChild("HumanoidRootPart")
@@ -92,7 +105,7 @@ local function moveTowardsPos(targetPos, dt)
 		return
 	end
 
-	local speed = math.clamp(Config.FarmSpeed, 30, 35)
+	local speed = getEffectiveFarmSpeed()
 	local step = math.min(dist, speed * math.max(dt, 0.016))
 	local dir = delta.Unit
 
@@ -127,26 +140,56 @@ local function takeQuest(entry)
 	end
 end
 
-local function findQuestMob(mobName)
+local function findQuestMob(mobName, originPos)
 	local enemies = workspace:FindFirstChild("Enemies")
 	if not enemies then
 		return nil
 	end
+
+	local bestMob = nil
+	local bestHrp = nil
+	local bestDist = math.huge
+
 	for _, mob in ipairs(enemies:GetChildren()) do
-		if string.find(string.lower(mob.Name), string.lower(mobName), 1, true) then
-			local hum = mob:FindFirstChildOfClass("Humanoid")
-			local hrp = mob:FindFirstChild("HumanoidRootPart")
-			if hum and hum.Health > 0 and hrp then
-				return mob, hrp
+		local hum = mob:FindFirstChildOfClass("Humanoid")
+		local hrp = mob:FindFirstChild("HumanoidRootPart")
+		if hum and hum.Health > 0 and hrp then
+			local matched = (mobName == nil) or string.find(string.lower(mob.Name), string.lower(mobName), 1, true) ~= nil
+			if matched then
+				local d = originPos and (hrp.Position - originPos).Magnitude or 0
+				if d < bestDist then
+					bestDist = d
+					bestMob = mob
+					bestHrp = hrp
+				end
 			end
 		end
 	end
-	return nil
+
+	-- Nếu không khớp tên quest hiện tại (vd quest tiếng Việt/khác tên), ưu tiên mob sống gần nhất
+	if not bestMob then
+		for _, mob in ipairs(enemies:GetChildren()) do
+			local hum = mob:FindFirstChildOfClass("Humanoid")
+			local hrp = mob:FindFirstChild("HumanoidRootPart")
+			if hum and hum.Health > 0 and hrp then
+				local d = originPos and (hrp.Position - originPos).Magnitude or 0
+				if d < bestDist then
+					bestDist = d
+					bestMob = mob
+					bestHrp = hrp
+				end
+			end
+		end
+	end
+
+	return bestMob, bestHrp
 end
 
 local function stepAutoFarm(dt)
 	if not Config.AutoFarm then
 		activeQuest = nil
+		hadQuestBefore = false
+		questCompletedCooldown = 0
 		return
 	end
 
@@ -163,8 +206,18 @@ local function stepAutoFarm(dt)
 	local questText = getCurrentQuestTitle()
 	local now = os.clock()
 
-	-- Chưa có nhiệm vụ -> bay từ từ về NPC nhận nhiệm vụ
+	-- Chưa có nhiệm vụ: nếu vừa làm xong nv thì thả rơi xuống trước, rồi nhận lại nhiệm vụ
 	if not questText then
+		if hadQuestBefore then
+			hadQuestBefore = false
+			questCompletedCooldown = now + 1.2
+			return -- Không kéo bay lên, để nhân vật rơi xuống tự nhiên
+		end
+
+		if now < questCompletedCooldown then
+			return -- Đang rơi xuống sau khi xong nhiệm vụ
+		end
+
 		local distNpc = (root.Position - entry.NpcPos).Magnitude
 		if distNpc > 10 then
 			moveTowardsPos(entry.NpcPos, dt)
@@ -178,13 +231,17 @@ local function stepAutoFarm(dt)
 		return
 	end
 
-	-- Đã có nhiệm vụ -> bay từ từ lên đầu mob nhiệm vụ để Kill Aura bào
-	local mob, mobHrp = findQuestMob(entry.MobName)
+	-- Đã nhận nhiệm vụ -> chỉ lúc này mới bay thẳng lên trên đầu mob nhiệm vụ
+	hadQuestBefore = true
+	local mob, mobHrp = findQuestMob(entry.MobName, root.Position)
 	if mob and mobHrp then
 		local hoverPos = mobHrp.Position + Vector3.new(0, 7.5, 0)
 		moveTowardsPos(hoverPos, dt)
 	else
-		moveTowardsPos(entry.AreaPos, dt)
+		orbitAngle = orbitAngle + dt * 0.9
+		local searchCenter = entry.AreaPos
+		local searchPos = searchCenter + Vector3.new(math.cos(orbitAngle) * 28, 8, math.sin(orbitAngle) * 28)
+		moveTowardsPos(searchPos, dt)
 	end
 end
 
@@ -212,11 +269,11 @@ local function getFootY(character, root)
 	rayParams.FilterType = Enum.RaycastFilterType.Exclude
 	rayParams.FilterDescendantsInstances = { character, auraModel }
 
-	-- Dò mặt đất / bề mặt bên dưới (bao gồm cả mặt nước biển nếu có part nước)
+	-- Dò mặt đất / bề mặt bên dưới (bỏ qua mặt tường dựng đứng để vòng không bị lật)
 	local hit = workspace:Raycast(root.Position + Vector3.new(0, 2, 0), Vector3.new(0, -180, 0), rayParams)
 	local targetY = nil
 
-	if hit then
+	if hit and hit.Normal.Y >= 0.35 then
 		targetY = hit.Position.Y + 0.08
 	end
 
@@ -715,7 +772,7 @@ local function buildMenu()
 	farmPage.Position = UDim2.new(0, 108, 0, 38)
 	farmPage.BackgroundTransparency = 1
 	farmPage.ScrollBarThickness = 4
-	farmPage.CanvasSize = UDim2.new(0, 0, 0, 210)
+	farmPage.CanvasSize = UDim2.new(0, 0, 0, 240)
 	farmPage.Parent = main
 
 	local miscPage = Instance.new("ScrollingFrame")
@@ -744,7 +801,7 @@ local function buildMenu()
 		return b
 	end
 
-	-- Mục Farm (đã bỏ 2 nút nhận nv lẻ, gộp thẳng vào Auto Farm)
+	-- Mục Farm (đã bỏ 2 nút nhận nv lẻ, gộp thẳng vào Auto Farm + Ultimate Speed)
 	local auraBtn = makeBtn(farmPage, 0, "Kill Aura: BẬT", function(b)
 		Config.Enabled = not Config.Enabled
 		b.Text = "Kill Aura: " .. (Config.Enabled and "BẬT" or "TẮT")
@@ -758,6 +815,11 @@ local function buildMenu()
 	local autoFarmBtn = makeBtn(farmPage, 84, "Auto Farm: TẮT", function(b)
 		Config.AutoFarm = not Config.AutoFarm
 		b.Text = "Auto Farm: " .. (Config.AutoFarm and "BẬT" or "TẮT")
+	end)
+
+	local ultSpeedBtn = makeBtn(farmPage, 126, "Ultimate Speed (+135%): TẮT", function(b)
+		Config.UltimateSpeed = not Config.UltimateSpeed
+		b.Text = "Ultimate Speed (+135%): " .. (Config.UltimateSpeed and "BẬT" or "TẮT")
 	end)
 
 	-- Mục Lặt vặt
