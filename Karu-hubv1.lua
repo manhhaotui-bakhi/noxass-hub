@@ -19,6 +19,59 @@ local shootConn = nil
 local panelOpen = false
 local listLoadedOnce = false
 
+-- Helper kéo thả UI (hỗ trợ cả cảm ứng và chuột, tránh xung đột click)
+local function makeDraggable(dragHandle, targetFrame, onAfterDrag)
+	local dragging = false
+	local dragInput = nil
+	local dragStart = Vector3.zero
+	local startPos = UDim2.new()
+	local moved = false
+
+	dragHandle.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			moved = false
+			dragStart = input.Position
+			startPos = targetFrame.Position
+			dragInput = input
+
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then
+					dragging = false
+				end
+			end)
+		end
+	end)
+
+	dragHandle.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and input == dragInput then
+			local delta = input.Position - dragStart
+			if delta.Magnitude > 5 then
+				moved = true
+			end
+			targetFrame.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+			if onAfterDrag then
+				onAfterDrag()
+			end
+		end
+	end)
+
+	return function()
+		return moved
+	end
+end
+
 -- Tạo UI
 local gui = Instance.new("ScreenGui")
 gui.Name = "KaruHubV1"
@@ -160,6 +213,18 @@ restartListBtn.BackgroundColor3 = Color3.fromRGB(45, 47, 52)
 restartListBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 restartListBtn.Parent = listContainer
 Instance.new("UICorner", restartListBtn).CornerRadius = UDim.new(0, 8)
+
+-- Gắn kéo thả cho nút Karu, panel và danh sách
+local wasToggleDragged = makeDraggable(toggleBtn, toggleBtn, function()
+	panel.Position = UDim2.fromOffset(toggleBtn.Position.X.Offset + 70, toggleBtn.Position.Y.Offset)
+	listContainer.Position = UDim2.fromOffset(panel.Position.X.Offset + 228, panel.Position.Y.Offset)
+end)
+
+makeDraggable(title, panel, function()
+	listContainer.Position = UDim2.fromOffset(panel.Position.X.Offset + 228, panel.Position.Y.Offset)
+end)
+
+makeDraggable(listContainer, listContainer)
 
 local function refreshModeUI()
 	nearestStroke.Enabled = (mode == "nearest")
@@ -333,6 +398,7 @@ UserInputService.InputBegan:Connect(function(input, gp)
 end)
 
 toggleBtn.MouseButton1Click:Connect(function()
+	if wasToggleDragged() then return end
 	panelOpen = not panelOpen
 	panel.Visible = panelOpen
 	toggleStroke.Color = panelOpen and Color3.fromRGB(45, 200, 110) or Color3.fromRGB(80, 80, 88)
