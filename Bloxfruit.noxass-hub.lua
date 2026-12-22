@@ -17,7 +17,8 @@ local Config = {
 	BuddhaRadiusMultiplier = 2.2, -- x2.2 vùng khi bật Buddha Kill Aura
 	BuddhaCooldownDivisor = 2,    -- Càng thấp càng mạnh -> chia 2
 	BuddhaDoubleHit = true,       -- Gửi thêm 1 lượt hit nhẹ (client-side burst)
-	HideAuraKeepRing = false,     -- Ẩn kill aura, chỉ giữ 1 vòng tròn đỏ ngoài cùng mỏng mỏng
+	MaxMultiTargets = 12,         -- Số mục tiêu đánh cùng lúc mỗi nhịp
+	HideAuraKeepRing = false,     -- Ẩn kill aura, chỉ giữ 1 vòng rìa đỏ mờ rỗng tâm
 	AutoChest = false,
 	UltimateSpeed = false,
 	UltimateMultiplier = 2.35, -- +135% tốc độ (1 + 1.35)
@@ -111,13 +112,15 @@ local function applyUltimateSpeed(dt)
 
 		local moveDir = hum.MoveDirection
 		if moveDir.Magnitude > 0.05 then
-			local extraSpeed = targetWalk - Config.BaseWalkSpeed
-			local step = extraSpeed * math.clamp(dt or 0.016, 0, 0.05)
 			local flatDir = Vector3.new(moveDir.X, 0, moveDir.Z)
 			if flatDir.Magnitude > 0.001 then
 				flatDir = flatDir.Unit
-				root.CFrame = root.CFrame + flatDir * step
-				root.AssemblyLinearVelocity = Vector3.new(flatDir.X * targetWalk, root.AssemblyLinearVelocity.Y, flatDir.Z * targetWalk)
+				local extraSpeed = targetWalk - Config.BaseWalkSpeed
+				local step = extraSpeed * math.clamp(dt or 0.016, 0, 0.05)
+				pcall(function()
+					root.CFrame = root.CFrame + flatDir * step
+					root.AssemblyLinearVelocity = Vector3.new(flatDir.X * targetWalk, root.AssemblyLinearVelocity.Y, flatDir.Z * targetWalk)
+				end)
 			end
 		end
 	else
@@ -377,11 +380,12 @@ local function ensureAuraRing(character, radius)
 	local diameter = radius * 2
 	local centerPos = Vector3.new(root.Position.X, footY, root.Position.Z)
 
-	-- Chế độ ẩn kill aura: chỉ giữ 1 vòng tròn đỏ ngoài cùng mỏng mỏng
+	-- Ẩn vùng: ẩn hẳn nền/tâm/tia/hạt, chỉ giữ 1 vòng rìa đỏ mờ mỏng ngoài cùng
 	if Config.HideAuraKeepRing then
 		auraCore.Transparency = 1
-		auraBorder.Size = Vector3.new(0.05, diameter + 1.4, diameter + 1.4)
-		auraBorder.Transparency = 0.22
+		auraCore.Size = Vector3.new(0.01, 0.01, 0.01)
+		auraBorder.Size = Vector3.new(0.03, diameter + 1.4, diameter + 1.4)
+		auraBorder.Transparency = 0.68
 		auraBorder.CFrame = CFrame.new(centerPos - Vector3.new(0, 0.03, 0)) * CFrame.Angles(0, 0, math.rad(90))
 		for _, spoke in ipairs(auraSpokes) do
 			spoke.Transparency = 1
@@ -544,17 +548,21 @@ local function performKillAura()
 
 	local registerAttack, registerHit = findCombatRemotes()
 	if registerAttack and registerHit then
-		local primary = targets[1]
+		local maxBatch = Config.BuddhaAura and (Config.MaxMultiTargets * 2) or Config.MaxMultiTargets
+		local batchCount = math.min(#targets, maxBatch)
 		local extraHits = {}
-		for i = 2, #targets do
+		for i = 2, batchCount do
 			table.insert(extraHits, { targets[i].model, targets[i].head })
 		end
 
 		pcall(function()
 			registerAttack:FireServer(cooldown)
-			registerHit:FireServer(primary.head, extraHits)
-			if Config.BuddhaAura and Config.BuddhaDoubleHit then
-				registerHit:FireServer(primary.head, extraHits)
+			for idx = 1, batchCount do
+				local tItem = targets[idx]
+				registerHit:FireServer(tItem.head, extraHits)
+				if Config.BuddhaAura and Config.BuddhaDoubleHit then
+					registerHit:FireServer(tItem.head, extraHits)
+				end
 			end
 		end)
 	end
@@ -926,9 +934,12 @@ end)
 
 buildMenu()
 
+RunService.RenderStepped:Connect(function(dt)
+	applyUltimateSpeed(dt)
+end)
+
 RunService.Heartbeat:Connect(function(dt)
 	performKillAura()
-	applyUltimateSpeed(dt)
 	stepAutoChest(dt)
 	refreshEsp()
 end)
