@@ -1,4 +1,4 @@
--- Blox Fruits Kill Aura (Radius = 2.5x Character Size)
+-- Blox Fruits Kill Aura (Radius = 5.2x Character Size)
 -- Đặt ở LocalScript (StarterPlayerScripts) hoặc chạy qua executor
 
 local Players = game:GetService("Players")
@@ -10,9 +10,9 @@ local LocalPlayer = Players.LocalPlayer
 -- Cấu hình
 local Config = {
 	Enabled = true,
-	RadiusMultiplier = 2.5,
-	FallbackRadius = 15,
-	AttackCooldown = 0.14,
+	RadiusMultiplier = 5.2,
+	FallbackRadius = 31,
+	AttackCooldown = 0.02,
 	ToggleKey = Enum.KeyCode.K,
 	ShowAuraRing = true,
 }
