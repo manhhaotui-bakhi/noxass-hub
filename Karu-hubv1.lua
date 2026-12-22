@@ -19,12 +19,15 @@ local shootConn = nil
 local panelOpen = false
 local listLoadedOnce = false
 
--- Helper kéo thả UI (hỗ trợ cả cảm ứng và chuột, tránh xung đột click)
-local function makeDraggable(dragHandle, targetFrame, onAfterDrag)
+-- Helper kéo thả UI mượt cho cả chuột và cảm ứng (không ép vị trí khung khác)
+local function makeDraggable(dragHandle, targetFrame)
+	dragHandle.Active = true
+	targetFrame.Active = true
+
 	local dragging = false
 	local dragInput = nil
 	local dragStart = Vector3.zero
-	local startPos = UDim2.new()
+	local startPos = targetFrame.Position
 	local moved = false
 
 	dragHandle.InputBegan:Connect(function(input)
@@ -35,9 +38,11 @@ local function makeDraggable(dragHandle, targetFrame, onAfterDrag)
 			startPos = targetFrame.Position
 			dragInput = input
 
-			input.Changed:Connect(function()
+			local conn
+			conn = input.Changed:Connect(function()
 				if input.UserInputState == Enum.UserInputState.End then
 					dragging = false
+					if conn then conn:Disconnect() end
 				end
 			end)
 		end
@@ -52,7 +57,7 @@ local function makeDraggable(dragHandle, targetFrame, onAfterDrag)
 	UserInputService.InputChanged:Connect(function(input)
 		if dragging and input == dragInput then
 			local delta = input.Position - dragStart
-			if delta.Magnitude > 5 then
+			if delta.Magnitude > 8 then
 				moved = true
 			end
 			targetFrame.Position = UDim2.new(
@@ -61,9 +66,6 @@ local function makeDraggable(dragHandle, targetFrame, onAfterDrag)
 				startPos.Y.Scale,
 				startPos.Y.Offset + delta.Y
 			)
-			if onAfterDrag then
-				onAfterDrag()
-			end
 		end
 	end)
 
@@ -76,6 +78,7 @@ end
 local gui = Instance.new("ScreenGui")
 gui.Name = "KaruHubV1"
 gui.ResetOnSpawn = false
+gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.Parent = player:WaitForChild("PlayerGui")
 
 local toggleBtn = Instance.new("TextButton")
@@ -102,13 +105,14 @@ panel.Visible = false
 panel.Parent = gui
 Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 12)
 
-local title = Instance.new("TextLabel")
+local title = Instance.new("TextButton")
 title.Size = UDim2.new(1, 0, 0, 34)
 title.BackgroundColor3 = Color3.fromRGB(45, 47, 52)
 title.Text = "Karu hub v1"
 title.TextColor3 = Color3.fromRGB(255, 255, 255)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 15
+title.AutoButtonColor = false
 title.Parent = panel
 Instance.new("UICorner", title).CornerRadius = UDim.new(0, 12)
 
@@ -196,9 +200,20 @@ listContainer.Visible = false
 listContainer.Parent = gui
 Instance.new("UICorner", listContainer).CornerRadius = UDim.new(0, 10)
 
+local listDragBar = Instance.new("TextButton")
+listDragBar.Size = UDim2.new(1, 0, 0, 28)
+listDragBar.BackgroundColor3 = Color3.fromRGB(45, 47, 52)
+listDragBar.Text = "danh sách"
+listDragBar.TextColor3 = Color3.fromRGB(255, 255, 255)
+listDragBar.Font = Enum.Font.GothamBold
+listDragBar.TextSize = 13
+listDragBar.AutoButtonColor = false
+listDragBar.Parent = listContainer
+Instance.new("UICorner", listDragBar).CornerRadius = UDim.new(0, 10)
+
 local listFrame = Instance.new("ScrollingFrame")
-listFrame.Size = UDim2.new(1, -8, 1, -52)
-listFrame.Position = UDim2.fromOffset(4, 4)
+listFrame.Size = UDim2.new(1, -8, 1, -76)
+listFrame.Position = UDim2.fromOffset(4, 32)
 listFrame.BackgroundTransparency = 1
 listFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
 listFrame.Parent = listContainer
@@ -214,17 +229,10 @@ restartListBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 restartListBtn.Parent = listContainer
 Instance.new("UICorner", restartListBtn).CornerRadius = UDim.new(0, 8)
 
--- Gắn kéo thả cho nút Karu, panel và danh sách
-local wasToggleDragged = makeDraggable(toggleBtn, toggleBtn, function()
-	panel.Position = UDim2.fromOffset(toggleBtn.Position.X.Offset + 70, toggleBtn.Position.Y.Offset)
-	listContainer.Position = UDim2.fromOffset(panel.Position.X.Offset + 228, panel.Position.Y.Offset)
-end)
-
-makeDraggable(title, panel, function()
-	listContainer.Position = UDim2.fromOffset(panel.Position.X.Offset + 228, panel.Position.Y.Offset)
-end)
-
-makeDraggable(listContainer, listContainer)
+-- Kéo độc lập từng khối để không bị giật
+local wasToggleDragged = makeDraggable(toggleBtn, toggleBtn)
+makeDraggable(title, panel)
+makeDraggable(listDragBar, listContainer)
 
 local function refreshModeUI()
 	nearestStroke.Enabled = (mode == "nearest")
