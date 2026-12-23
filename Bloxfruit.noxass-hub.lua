@@ -14,19 +14,21 @@ local Config = {
 	Enabled = true,
 	AttackPlayers = false,
 	BuddhaAura = false,
-	BuddhaRadiusMultiplier = 2.2, -- x2.2 vùng khi bật Buddha Kill Aura
+	BuddhaRadiusMultiplier = 1.0, -- Đã gộp x2.2 vào vùng mặc định
 	BuddhaCooldownDivisor = 2,    -- Càng thấp càng mạnh -> chia 2
 	BuddhaDoubleHit = true,       -- Gửi thêm 1 lượt hit nhẹ (client-side burst)
+	HitboxScale = 1.25,           -- Tăng hitbox quét mục tiêu theo vùng
 	MaxMultiTargets = 12,         -- Số mục tiêu đánh cùng lúc mỗi nhịp
-	HideAuraKeepRing = false,     -- Ẩn kill aura, chỉ giữ 1 vòng rìa đỏ mờ rỗng tâm
+	HideAuraKeepRing = false,     -- Ẩn vùng hoàn toàn (vẫn giữ hitbox)
 	AutoChest = false,
 	UltimateSpeed = false,
-	UltimateMultiplier = 2.35, -- +135% tốc độ (1 + 1.35)
+	SpeedBoostValue = 70,         -- Bật lên chuyển thẳng tốc độ thành 70
+	UltimateMultiplier = 2.35, -- Giữ tham chiếu cũ
 	BaseWalkSpeed = 16,
 	ChestSpeed = 70,
 	FarmSpeed = 32,
-	RadiusMultiplier = 7,
-	FallbackRadius = 84,
+	RadiusMultiplier = 7 * 2.2, -- Vùng mặc định to hơn x2.2 lần
+	FallbackRadius = 84 * 2.2,
 	AttackCooldown = 0.0001,
 	ToggleKey = Enum.KeyCode.K,
 	MenuKey = Enum.KeyCode.RightShift,
@@ -41,6 +43,43 @@ local Config = {
 		Island = false,
 	},
 }
+
+local IslandNameVN = {
+	["Starter Island"] = "Đảo Khởi Đầu",
+	["Marine Starter"] = "Căn Cứ Hải Quân",
+	["Jungle"] = "Rừng Rậm",
+	["Pirate Village"] = "Làng Hải Tặc",
+	["Desert"] = "Sa Mạc",
+	["Frozen Village"] = "Làng Băng Giá",
+	["Marine Fortress"] = "Pháo Đài Hải Quân",
+	["Skylands"] = "Đảo Trên Mây",
+	["Prison"] = "Nhà Tù",
+	["Colosseum"] = "Đấu Trường",
+	["Magma Village"] = "Làng Dung Nam",
+	["Underwater City"] = "Thành Phố Dưới Nước",
+	["Fountain City"] = "Thành Phố Đài Phun",
+	["Port Town"] = "Thị Trấn Cảng",
+	["Hydra Island"] = "Đảo Hydra",
+	["Great Tree"] = "Đại Thụ",
+	["Castle on the Sea"] = "Lâu Đài Trên Biển",
+	["Haunted Castle"] = "Lâu Đài Ma Ám",
+	["Tiki Outpost"] = "Tiền Đồn Tiki",
+}
+
+local function translateIslandName(rawName)
+	if not rawName or rawName == "" then
+		return "Đảo"
+	end
+	if IslandNameVN[rawName] then
+		return IslandNameVN[rawName]
+	end
+	for k, v in pairs(IslandNameVN) do
+		if string.find(string.lower(rawName), string.lower(k), 1, true) then
+			return v
+		end
+	end
+	return rawName
+end
 
 local lastAttackTime = 0
 local auraModel = nil
@@ -90,14 +129,13 @@ local function getQuestForLevel(lv)
 end
 
 local function getEffectiveSpeed(baseSpeed)
-	local speed = baseSpeed or Config.ChestSpeed
 	if Config.UltimateSpeed then
-		return speed * Config.UltimateMultiplier
+		return Config.SpeedBoostValue
 	end
-	return speed
+	return baseSpeed or Config.ChestSpeed
 end
 
--- Áp dụng Ultimate Speed (+135%) trực tiếp lên tốc độ chạy & lướt của nhân vật (chống game reset WalkSpeed)
+-- Chuyển thẳng tốc độ lên 70 khi bật Ultimate Speed (chống game reset WalkSpeed)
 local function applyUltimateSpeed(dt)
 	local char = LocalPlayer.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -107,7 +145,7 @@ local function applyUltimateSpeed(dt)
 	end
 
 	if Config.UltimateSpeed then
-		local targetWalk = Config.BaseWalkSpeed * Config.UltimateMultiplier
+		local targetWalk = Config.SpeedBoostValue
 		hum.WalkSpeed = targetWalk
 
 		local moveDir = hum.MoveDirection
@@ -115,7 +153,7 @@ local function applyUltimateSpeed(dt)
 			local flatDir = Vector3.new(moveDir.X, 0, moveDir.Z)
 			if flatDir.Magnitude > 0.001 then
 				flatDir = flatDir.Unit
-				local extraSpeed = targetWalk - Config.BaseWalkSpeed
+				local extraSpeed = math.max(0, targetWalk - Config.BaseWalkSpeed)
 				local step = extraSpeed * math.clamp(dt or 0.016, 0, 0.05)
 				pcall(function()
 					root.CFrame = root.CFrame + flatDir * step
@@ -124,7 +162,7 @@ local function applyUltimateSpeed(dt)
 			end
 		end
 	else
-		if hum.WalkSpeed > Config.BaseWalkSpeed + 1 and hum.WalkSpeed <= Config.BaseWalkSpeed * Config.UltimateMultiplier + 4 then
+		if hum.WalkSpeed > Config.BaseWalkSpeed + 1 and hum.WalkSpeed <= Config.SpeedBoostValue + 4 then
 			hum.WalkSpeed = Config.BaseWalkSpeed
 		end
 	end
@@ -217,14 +255,14 @@ local function getCharacterRadius(character)
 		lockedRadius = baseRadius
 	end
 
-	if Config.BuddhaAura then
-		return baseRadius * Config.BuddhaRadiusMultiplier
-	end
 	return baseRadius
 end
 
-local function getEffectiveCooldown()
+local function getEffectiveCooldown(radius)
 	local cooldown = Config.AttackCooldown
+	local baseline = math.max(Config.FallbackRadius / 2.2, 1)
+	local regionScale = math.max((radius or baseline) / baseline, 1)
+	cooldown = cooldown / regionScale
 	if Config.UltimateSpeed then
 		cooldown = cooldown / Config.UltimateMultiplier
 	end
@@ -295,7 +333,7 @@ local function destroyAura()
 end
 
 local function ensureAuraRing(character, radius)
-	if not Config.ShowAuraRing or not Config.Enabled then
+	if not Config.ShowAuraRing or not Config.Enabled or Config.HideAuraKeepRing then
 		if auraModel then
 			auraModel.Parent = nil
 		end
@@ -380,23 +418,7 @@ local function ensureAuraRing(character, radius)
 	local diameter = radius * 2
 	local centerPos = Vector3.new(root.Position.X, footY, root.Position.Z)
 
-	-- Ẩn vùng: ẩn hẳn nền/tâm/tia/hạt, chỉ giữ 1 vòng rìa đỏ mờ mỏng ngoài cùng
-	if Config.HideAuraKeepRing then
-		auraCore.Transparency = 1
-		auraCore.Size = Vector3.new(0.01, 0.01, 0.01)
-		auraBorder.Size = Vector3.new(0.03, diameter + 1.4, diameter + 1.4)
-		auraBorder.Transparency = 0.68
-		auraBorder.CFrame = CFrame.new(centerPos - Vector3.new(0, 0.03, 0)) * CFrame.Angles(0, 0, math.rad(90))
-		for _, spoke in ipairs(auraSpokes) do
-			spoke.Transparency = 1
-		end
-		for _, item in ipairs(auraParticles) do
-			item.part.Transparency = 1
-		end
-		return
-	end
-
-	-- 3 lớp vùng (Core / Border / Spokes) đều scale theo radius (đã x2.2 khi bật BuddhaAura)
+	-- 3 lớp vùng (Core / Border / Spokes) đều scale theo radius mặc định (đã x2.2)
 	auraCore.Transparency = 0.12
 	auraCore.Size = Vector3.new(0.16, diameter, diameter)
 	auraCore.CFrame = CFrame.new(centerPos) * CFrame.Angles(0, 0, math.rad(90))
@@ -490,10 +512,11 @@ local function performKillAura()
 	end
 
 	local radius = getCharacterRadius(character)
+	local hitboxRadius = radius * Config.HitboxScale
 	ensureAuraRing(character, radius)
 
 	local now = os.clock()
-	local cooldown = getEffectiveCooldown()
+	local cooldown = getEffectiveCooldown(radius)
 	if now - lastAttackTime < cooldown then
 		return
 	end
@@ -503,7 +526,7 @@ local function performKillAura()
 	local enemiesFolder = workspace:FindFirstChild("Enemies")
 	if enemiesFolder then
 		for _, mob in ipairs(enemiesFolder:GetChildren()) do
-			if isValidTarget(mob, root.Position, radius) then
+			if isValidTarget(mob, root.Position, hitboxRadius) then
 				local hrp = mob:FindFirstChild("HumanoidRootPart")
 				local head = mob:FindFirstChild("Head") or hrp
 				if hrp and head then
@@ -515,7 +538,7 @@ local function performKillAura()
 
 	if Config.AttackPlayers then
 		for _, plr in ipairs(Players:GetPlayers()) do
-			if plr ~= LocalPlayer and isValidTarget(plr.Character, root.Position, radius) then
+			if plr ~= LocalPlayer and isValidTarget(plr.Character, root.Position, hitboxRadius) then
 				local char = plr.Character
 				local hrp = char:FindFirstChild("HumanoidRootPart")
 				local head = char:FindFirstChild("Head") or hrp
@@ -548,7 +571,11 @@ local function performKillAura()
 
 	local registerAttack, registerHit = findCombatRemotes()
 	if registerAttack and registerHit then
-		local maxBatch = Config.BuddhaAura and (Config.MaxMultiTargets * 2) or Config.MaxMultiTargets
+		local regionScale = math.max(radius / math.max(Config.FallbackRadius / 2.2, 1), 1)
+		local maxBatch = math.floor(Config.MaxMultiTargets * regionScale)
+		if Config.BuddhaAura then
+			maxBatch = maxBatch * 2
+		end
 		local batchCount = math.min(#targets, maxBatch)
 		local extraHits = {}
 		for i = 2, batchCount do
@@ -685,7 +712,8 @@ local function refreshEsp()
 			for _, loc in ipairs(locations:GetChildren()) do
 				if loc:IsA("BasePart") then
 					local dist = myRoot and math.floor((loc.Position - myRoot.Position).Magnitude) or 0
-					addEspTag(loc, "[ISLAND] " .. loc.Name .. " (" .. dist .. "m)", Color3.fromRGB(80, 220, 255))
+					local vnName = translateIslandName(loc.Name)
+					addEspTag(loc, "[ĐẢO] " .. vnName .. " (" .. dist .. "m)", Color3.fromRGB(80, 220, 255))
 				end
 			end
 		end
@@ -808,7 +836,7 @@ local function buildMenu()
 		return b
 	end
 
-	-- Mục Farm (Kill Aura + Đánh cả người chơi + Ultimate Speed + Buddha Kill Aura + Ẩn Kill Aura)
+	-- Mục Farm (Kill Aura + Đánh cả người chơi + Speed 70 + Buddha Kill Aura + Ẩn vùng hoàn toàn)
 	local auraBtn = makeBtn(farmPage, 0, "Kill Aura: BẬT", function(b)
 		Config.Enabled = not Config.Enabled
 		b.Text = "Kill Aura: " .. (Config.Enabled and "BẬT" or "TẮT")
@@ -819,19 +847,19 @@ local function buildMenu()
 		b.Text = "Đánh cả người chơi: " .. (Config.AttackPlayers and "BẬT" or "TẮT")
 	end)
 
-	local ultSpeedBtn = makeBtn(farmPage, 84, "Ultimate Speed (+135%): TẮT", function(b)
+	local ultSpeedBtn = makeBtn(farmPage, 84, "Speed 70: TẮT", function(b)
 		Config.UltimateSpeed = not Config.UltimateSpeed
-		b.Text = "Ultimate Speed (+135%): " .. (Config.UltimateSpeed and "BẬT" or "TẮT")
+		b.Text = "Speed 70: " .. (Config.UltimateSpeed and "BẬT" or "TẮT")
 	end)
 
-	local buddhaBtn = makeBtn(farmPage, 126, "Buddha Kill Aura (x2.2): TẮT", function(b)
+	local buddhaBtn = makeBtn(farmPage, 126, "Buddha Kill Aura (Mặc định): TẮT", function(b)
 		Config.BuddhaAura = not Config.BuddhaAura
-		b.Text = "Buddha Kill Aura (x2.2): " .. (Config.BuddhaAura and "BẬT" or "TẮT")
+		b.Text = "Buddha Kill Aura (Mặc định): " .. (Config.BuddhaAura and "BẬT" or "TẮT")
 	end)
 
-	local hideAuraBtn = makeBtn(farmPage, 168, "Ẩn Kill Aura (Viền đỏ): TẮT", function(b)
+	local hideAuraBtn = makeBtn(farmPage, 168, "Ẩn vùng hoàn toàn: TẮT", function(b)
 		Config.HideAuraKeepRing = not Config.HideAuraKeepRing
-		b.Text = "Ẩn Kill Aura (Viền đỏ): " .. (Config.HideAuraKeepRing and "BẬT" or "TẮT")
+		b.Text = "Ẩn vùng hoàn toàn: " .. (Config.HideAuraKeepRing and "BẬT" or "TẮT")
 	end)
 
 	-- Mục Lặt vặt
