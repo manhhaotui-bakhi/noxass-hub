@@ -1,4 +1,4 @@
--- Karu hub v1.1 (Client UI + Grab bom trước rồi mới bắn)
+-- Karu hub v1.2 (Grab chủ động bằng nút -> Bấm "bắn" mới phóng)
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -7,7 +7,11 @@ local Workspace = game:GetService("Workspace")
 local player = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
 
--- Cấu hình mặc định
+-- Xóa GUI cũ nếu có để tránh chạy chồng 2 bản
+local playerGui = player:WaitForChild("PlayerGui")
+local oldGui = playerGui:FindFirstChild("KaruHubV1")
+if oldGui then oldGui:Destroy() end
+
 local speed = 100
 local speedStep = 100
 local mode = "nearest" -- "nearest" | "selected"
@@ -15,6 +19,7 @@ local selectedTarget = nil
 local selectedBomb = nil
 local currentBombPart = nil
 
+local grabArmArmed = false
 local isGrabbed = false
 local grabConn = nil
 local grabHighlight = nil
@@ -24,7 +29,6 @@ local shootConn = nil
 local panelOpen = false
 local listLoadedOnce = false
 
--- Helper kéo thả UI mượt cho cả chuột và cảm ứng
 local function makeDraggable(dragHandle, targetFrame)
 	dragHandle.Active = true
 	targetFrame.Active = true
@@ -79,12 +83,11 @@ local function makeDraggable(dragHandle, targetFrame)
 	end
 end
 
--- Tạo UI
 local gui = Instance.new("ScreenGui")
 gui.Name = "KaruHubV1"
 gui.ResetOnSpawn = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.Parent = player:WaitForChild("PlayerGui")
+gui.Parent = playerGui
 
 local toggleBtn = Instance.new("TextButton")
 toggleBtn.Size = UDim2.fromOffset(58, 58)
@@ -103,7 +106,7 @@ toggleStroke.Thickness = 2
 toggleStroke.Parent = toggleBtn
 
 local panel = Instance.new("Frame")
-panel.Size = UDim2.fromOffset(220, 265)
+panel.Size = UDim2.fromOffset(220, 312)
 panel.Position = UDim2.fromOffset(90, 120)
 panel.BackgroundColor3 = Color3.fromRGB(115, 118, 124)
 panel.Visible = false
@@ -113,7 +116,7 @@ Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 12)
 local title = Instance.new("TextButton")
 title.Size = UDim2.new(1, 0, 0, 34)
 title.BackgroundColor3 = Color3.fromRGB(45, 47, 52)
-title.Text = "Karu hub v1.1"
+title.Text = "Karu hub v1.2"
 title.TextColor3 = Color3.fromRGB(255, 255, 255)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 15
@@ -123,7 +126,7 @@ Instance.new("UICorner", title).CornerRadius = UDim.new(0, 12)
 
 local function makeBtn(text, yPos)
 	local b = Instance.new("TextButton")
-	b.Size = UDim2.new(1, -20, 0, 40)
+	b.Size = UDim2.new(1, -20, 0, 38)
 	b.Position = UDim2.fromOffset(10, yPos)
 	b.Text = text
 	b.BackgroundColor3 = Color3.fromRGB(150, 153, 160)
@@ -141,14 +144,14 @@ local function makeBtn(text, yPos)
 	return b, st
 end
 
-local shootBtn, shootStroke = makeBtn("bắn", 44)
-local nearestBtn, nearestStroke = makeBtn("người chơi gần nhất", 92)
-local selectBtn, selectStroke = makeBtn("chọn người chơi", 140)
+local grabBtn, grabStroke = makeBtn("grab bom", 44)
+local shootBtn, shootStroke = makeBtn("bắn", 88)
+local nearestBtn, nearestStroke = makeBtn("người chơi gần nhất", 132)
+local selectBtn, selectStroke = makeBtn("chọn người chơi", 176)
 
--- Khung tốc độ
 local speedFrame = Instance.new("Frame")
 speedFrame.Size = UDim2.new(1, -20, 0, 56)
-speedFrame.Position = UDim2.fromOffset(10, 192)
+speedFrame.Position = UDim2.fromOffset(10, 236)
 speedFrame.BackgroundColor3 = Color3.fromRGB(150, 153, 160)
 speedFrame.Parent = panel
 Instance.new("UICorner", speedFrame).CornerRadius = UDim.new(0, 10)
@@ -195,7 +198,6 @@ plusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 plusBtn.Parent = speedFrame
 Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(1, 0)
 
--- Khung danh sách người chơi
 local listContainer = Instance.new("Frame")
 listContainer.Size = UDim2.fromOffset(170, 313)
 listContainer.Position = UDim2.fromOffset(318, 120)
@@ -233,7 +235,6 @@ restartListBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 restartListBtn.Parent = listContainer
 Instance.new("UICorner", restartListBtn).CornerRadius = UDim.new(0, 8)
 
--- Kéo độc lập từng khối
 local wasToggleDragged = makeDraggable(toggleBtn, toggleBtn)
 makeDraggable(title, panel)
 makeDraggable(listDragBar, listContainer)
@@ -348,16 +349,15 @@ local function getNearestPlayer()
 	return best
 end
 
--- Thả grab (không xóa selectedBomb)
 local function stopGrab()
 	isGrabbed = false
+	grabStroke.Enabled = false
 	if grabConn then
 		grabConn:Disconnect()
 		grabConn = nil
 	end
 end
 
--- Giữ bom lơ lửng trước mặt sau khi click chọn
 local function startGrab(bombInst)
 	stopGrab()
 	local rootPart = getRoot(bombInst)
@@ -366,8 +366,11 @@ local function startGrab(bombInst)
 	selectedBomb = bombInst
 	currentBombPart = rootPart
 	isGrabbed = true
+	grabArmArmed = false
+	grabStroke.Enabled = true
+	grabBtn.Text = "nhả grab"
+	shootBtn.Text = "bắn (sẵn sàng)"
 	setHighlight(bombInst)
-	shootBtn.Text = "bắn (đã giữ)"
 
 	grabConn = RunService.RenderStepped:Connect(function(dt)
 		if isShooting then return end
@@ -376,6 +379,7 @@ local function startGrab(bombInst)
 			clearHighlight()
 			selectedBomb = nil
 			currentBombPart = nil
+			grabBtn.Text = "grab bom"
 			shootBtn.Text = "bắn"
 			return
 		end
@@ -388,9 +392,7 @@ local function startGrab(bombInst)
 			currentBombPart.AssemblyLinearVelocity = Vector3.zero
 			currentBombPart.AssemblyAngularVelocity = Vector3.zero
 		end
-
-		local alpha = math.clamp(dt * 18, 0, 1)
-		currentBombPart.CFrame = currentBombPart.CFrame:Lerp(holdCF, alpha)
+		currentBombPart.CFrame = currentBombPart.CFrame:Lerp(holdCF, math.clamp(dt * 18, 0, 1))
 	end)
 end
 
@@ -409,6 +411,7 @@ local function stopShoot(restoreCam)
 		selectedBomb = nil
 	end
 	clearHighlight()
+	grabBtn.Text = "grab bom"
 	shootBtn.Text = "bắn"
 
 	if restoreCam and player.Character then
@@ -433,9 +436,24 @@ local function isPointInUI(pos)
 	return false
 end
 
--- ✅ Click vào bom → grab giữ bom trước mặt (chưa bắn ngay)
+grabBtn.MouseButton1Click:Connect(function()
+	if isShooting then return end
+	if isGrabbed then
+		stopGrab()
+		clearHighlight()
+		selectedBomb = nil
+		currentBombPart = nil
+		grabBtn.Text = "grab bom"
+		shootBtn.Text = "bắn"
+		return
+	end
+	grabArmArmed = not grabArmArmed
+	grabStroke.Enabled = grabArmArmed
+	grabBtn.Text = grabArmArmed and "chạm vào bom..." or "grab bom"
+end)
+
 UserInputService.InputBegan:Connect(function(input, gp)
-	if gp or isShooting then return end
+	if gp or isShooting or not grabArmArmed then return end
 	if UserInputService:GetFocusedTextBox() then return end
 	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
 		local pos = input.Position
@@ -491,19 +509,21 @@ plusBtn.MouseButton1Click:Connect(function()
 	speedVal.Text = tostring(speed)
 end)
 
--- ✅ Bấm "bắn" → thả grab và phóng bom đi
 shootBtn.MouseButton1Click:Connect(function()
 	if isShooting then
 		stopShoot(true)
 		return
 	end
 
-	if not selectedBomb then return end
+	-- Bắt buộc phải grab trước mới cho bắn
+	if not isGrabbed or not selectedBomb then return end
+
 	local bombPart = getRoot(selectedBomb)
 	if not bombPart or not bombPart.Parent then
 		stopGrab()
 		clearHighlight()
 		selectedBomb = nil
+		grabBtn.Text = "grab bom"
 		shootBtn.Text = "bắn"
 		return
 	end
@@ -514,7 +534,7 @@ shootBtn.MouseButton1Click:Connect(function()
 	local targetHrp = targetPlr.Character and targetPlr.Character:FindFirstChild("HumanoidRootPart")
 	if not targetHrp then return end
 
-	stopGrab() -- Nhả giữ để bom chính thức bay đi
+	stopGrab()
 	currentBombPart = bombPart
 	isShooting = true
 	shootStroke.Enabled = true
