@@ -8,18 +8,18 @@ local player = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
 
 -- Cấu hình mặc định
-local speed = 100          -- ✅ ĐÃ SỬA: mặc định 100
-local speedStep = 100      -- ✅ ĐÃ SỬA: mỗi lần cộng/trừ là 100
+local speed = 100
+local speedStep = 100
 local mode = "nearest" -- "nearest" | "selected"
 local selectedTarget = nil
 local selectedBomb = nil
+local currentBombPart = nil
 local isShooting = false
-local isReloading = false
 local shootConn = nil
 local panelOpen = false
 local listLoadedOnce = false
 
--- Helper kéo thả UI mượt cho cả chuột và cảm ứng (không ép vị trí khung khác)
+-- Helper kéo thả UI mượt cho cả chuột và cảm ứng
 local function makeDraggable(dragHandle, targetFrame)
 	dragHandle.Active = true
 	targetFrame.Active = true
@@ -98,7 +98,7 @@ toggleStroke.Thickness = 2
 toggleStroke.Parent = toggleBtn
 
 local panel = Instance.new("Frame")
-panel.Size = UDim2.fromOffset(220, 313)
+panel.Size = UDim2.fromOffset(220, 265) -- ✅ giảm chiều cao vì bỏ 1 nút
 panel.Position = UDim2.fromOffset(90, 120)
 panel.BackgroundColor3 = Color3.fromRGB(115, 118, 124)
 panel.Visible = false
@@ -137,14 +137,13 @@ local function makeBtn(text, yPos)
 end
 
 local shootBtn, shootStroke = makeBtn("bắn", 44)
-local reloadBtn, reloadStroke = makeBtn("nạp bom", 92)
-local nearestBtn, nearestStroke = makeBtn("người chơi gần nhất", 140)
-local selectBtn, selectStroke = makeBtn("chọn người chơi", 188)
+local nearestBtn, nearestStroke = makeBtn("người chơi gần nhất", 92)  -- ✅ đổi từ 140
+local selectBtn, selectStroke = makeBtn("chọn người chơi", 140)     -- ✅ đổi từ 188
 
 -- Khung tốc độ
 local speedFrame = Instance.new("Frame")
 speedFrame.Size = UDim2.new(1, -20, 0, 56)
-speedFrame.Position = UDim2.fromOffset(10, 240)
+speedFrame.Position = UDim2.fromOffset(10, 192) -- ✅ đổi từ 240
 speedFrame.BackgroundColor3 = Color3.fromRGB(150, 153, 160)
 speedFrame.Parent = panel
 Instance.new("UICorner", speedFrame).CornerRadius = UDim.new(0, 10)
@@ -191,7 +190,7 @@ plusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 plusBtn.Parent = speedFrame
 Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(1, 0)
 
--- Khung danh sách người chơi trong server + nút khởi động lại
+-- Khung danh sách người chơi
 local listContainer = Instance.new("Frame")
 listContainer.Size = UDim2.fromOffset(170, 313)
 listContainer.Position = UDim2.fromOffset(318, 120)
@@ -229,7 +228,7 @@ restartListBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 restartListBtn.Parent = listContainer
 Instance.new("UICorner", restartListBtn).CornerRadius = UDim.new(0, 8)
 
--- Kéo độc lập từng khối để không bị giật
+-- Kéo độc lập từng khối
 local wasToggleDragged = makeDraggable(toggleBtn, toggleBtn)
 makeDraggable(title, panel)
 makeDraggable(listDragBar, listContainer)
@@ -280,70 +279,24 @@ local function isBombName(name)
 	return string.find(nameLower, "bom") or string.find(nameLower, "bomb") or string.find(nameLower, "rocket")
 end
 
--- Cơ chế nạp bom kiểu Noxass Hub v2
-local function noxassReloadBomb()
-	if isReloading then return false end
-	isReloading = true
-	reloadStroke.Enabled = true
-
-	local foundBomb = nil
-	local char = player.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local backpack = player:FindFirstChildOfClass("Backpack")
-
-	-- 1. Kiểm tra Tool bom đang cầm trên tay
-	if char then
-		for _, item in ipairs(char:GetChildren()) do
-			if item:IsA("Tool") and isBombName(item.Name) then
-				foundBomb = item
-				break
-			end
+-- ✅ resolve bom thông minh (bắt cả Model và BasePart)
+local function resolveBomb(inst)
+	if not inst then return nil end
+	if isBombName(inst.Name) then
+		if inst:IsA("BasePart") and inst.Parent and inst.Parent:IsA("Model") and isBombName(inst.Parent.Name) then
+			return inst.Parent
 		end
+		return inst
 	end
-
-	-- 2. Nếu chưa cầm thì tìm trong Backpack và trang bị lại
-	if not foundBomb and backpack then
-		for _, item in ipairs(backpack:GetChildren()) do
-			if item:IsA("Tool") and isBombName(item.Name) then
-				foundBomb = item
-				if hum then
-					hum:EquipTool(item)
-				end
-				break
-			end
-		end
+	if inst.Parent and isBombName(inst.Parent.Name) then
+		return inst.Parent
 	end
-
-	-- 3. Fallback: quét vật thể bom trong Workspace (giữ đúng luồng gán selectedBomb của Noxass Hub v2)
-	if not foundBomb then
-		for _, obj in ipairs(Workspace:GetDescendants()) do
-			if (obj:IsA("BasePart") or obj:IsA("Model")) and isBombName(obj.Name) then
-				foundBomb = obj
-				break
-			end
-		end
-	end
-
-	task.delay(0.25, function()
-		if foundBomb then
-			selectedBomb = foundBomb
-			reloadStroke.Enabled = true
-		else
-			selectedBomb = nil
-			reloadStroke.Enabled = false
-		end
-		isReloading = false
-	end)
-
-	return foundBomb ~= nil
+	return nil
 end
 
 local function getRoot(partOrModel)
 	if not partOrModel then return nil end
 	if partOrModel:IsA("BasePart") then return partOrModel end
-	if partOrModel:IsA("Tool") then
-		return partOrModel:FindFirstChild("Handle") or partOrModel:FindFirstChildWhichIsA("BasePart", true)
-	end
 	if partOrModel:IsA("Model") then
 		return partOrModel.PrimaryPart or partOrModel:FindFirstChildWhichIsA("BasePart", true)
 	end
@@ -371,6 +324,7 @@ local function getNearestPlayer()
 	return best
 end
 
+-- ✅ Bắn xong → dừng bom, trả camera về bình thường, "như chưa có chuyện gì"
 local function stopShoot(restoreCam)
 	isShooting = false
 	shootStroke.Enabled = false
@@ -378,28 +332,55 @@ local function stopShoot(restoreCam)
 		shootConn:Disconnect()
 		shootConn = nil
 	end
+	-- Dừng bom lại, để vật lý game tự xử lý (rơi / nổ)
+	if currentBombPart and currentBombPart.Parent and not currentBombPart.Anchored then
+		currentBombPart.AssemblyLinearVelocity = Vector3.zero
+	end
+	currentBombPart = nil
+	-- Nếu bom đã biến mất (nổ) → reset để lần sau chọn lại
+	if selectedBomb and not selectedBomb.Parent then
+		selectedBomb = nil
+	end
 	if restoreCam and player.Character then
 		local hum = player.Character:FindFirstChildOfClass("Humanoid")
-		camera.CameraType = Enum.CameraType.Custom
-		if hum then camera.CameraSubject = hum end
+		if hum then
+			camera.CameraType = Enum.CameraType.Custom
+			camera.CameraSubject = hum
+		end
 	end
 end
 
--- Chọn bom/vật thể khi nhấn vào
+-- ✅ Kiểm tra điểm có nằm trong UI không (tránh raycast khi click panel)
+local function isPointInUI(pos)
+	for _, frame in ipairs({panel, toggleBtn, listContainer}) do
+		if frame.Visible then
+			local ap = frame.AbsolutePosition
+			local as = frame.AbsoluteSize
+			if pos.X >= ap.X and pos.X <= ap.X + as.X and pos.Y >= ap.Y and pos.Y <= ap.Y + as.Y then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- ✅ Chọn bom bằng cách click vào bom (raycast)
 UserInputService.InputBegan:Connect(function(input, gp)
 	if gp then return end
+	if UserInputService:GetFocusedTextBox() then return end
 	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
 		local pos = input.Position
+		if isPointInUI(pos) then return end
+
 		local ray = camera:ViewportPointToRay(pos.X, pos.Y)
 		local params = RaycastParams.new()
 		params.FilterType = Enum.RaycastFilterType.Exclude
 		if player.Character then params.FilterDescendantsInstances = {player.Character} end
 		local res = Workspace:Raycast(ray.Origin, ray.Direction * 500, params)
 		if res and res.Instance then
-			local inst = res.Instance
-			if isBombName(inst.Name) then
-				selectedBomb = inst.Parent:IsA("Model") and inst.Parent or inst
-				reloadStroke.Enabled = true
+			local found = resolveBomb(res.Instance)
+			if found then
+				selectedBomb = found
 			end
 		end
 	end
@@ -413,10 +394,6 @@ toggleBtn.MouseButton1Click:Connect(function()
 	if not panelOpen then
 		listContainer.Visible = false
 	end
-end)
-
-reloadBtn.MouseButton1Click:Connect(function()
-	noxassReloadBomb()
 end)
 
 nearestBtn.MouseButton1Click:Connect(function()
@@ -436,7 +413,7 @@ restartListBtn.MouseButton1Click:Connect(function()
 end)
 
 minusBtn.MouseButton1Click:Connect(function()
-	speed = math.max(100, speed - speedStep)   -- ✅ ĐÃ SỬA: min = 100 để không âm
+	speed = math.max(100, speed - speedStep)
 	speedVal.Text = tostring(speed)
 end)
 
@@ -446,29 +423,34 @@ plusBtn.MouseButton1Click:Connect(function()
 end)
 
 shootBtn.MouseButton1Click:Connect(function()
+	-- Đang bắn mà bấm lại → dừng
 	if isShooting then
 		stopShoot(true)
 		return
 	end
+
+	-- Chưa chọn bom → không làm gì
+	if not selectedBomb then return end
+
 	local bombPart = getRoot(selectedBomb)
-	if not bombPart then
-		-- Không chạm/chưa chọn bom hợp lệ thì tự tắt trạng thái bắn
-		stopShoot(false)
-		return
-	end
-	local targetPlr = (mode == "selected" and selectedTarget) or getNearestPlayer()
-	local targetHrp = targetPlr and targetPlr.Character and targetPlr.Character:FindFirstChild("HumanoidRootPart")
-	if not targetHrp then
-		stopShoot(false)
+	if not bombPart or not bombPart.Parent then
+		selectedBomb = nil
 		return
 	end
 
+	local targetPlr = (mode == "selected" and selectedTarget) or getNearestPlayer()
+	if not targetPlr then return end
+
+	local targetHrp = targetPlr.Character and targetPlr.Character:FindFirstChild("HumanoidRootPart")
+	if not targetHrp then return end
+
+	currentBombPart = bombPart
 	isShooting = true
 	shootStroke.Enabled = true
 	camera.CameraType = Enum.CameraType.Scriptable
 
 	shootConn = RunService.RenderStepped:Connect(function(dt)
-		if not bombPart or not bombPart.Parent then
+		if not currentBombPart or not currentBombPart.Parent then
 			stopShoot(true)
 			return
 		end
@@ -477,14 +459,23 @@ shootBtn.MouseButton1Click:Connect(function()
 			stopShoot(true)
 			return
 		end
-		local dir = (hrp.Position - bombPart.Position)
+		local dir = (hrp.Position - currentBombPart.Position)
 		local dist = dir.Magnitude
+		-- Tới gần địch → dừng, trả lại bình thường
 		if dist < 4 then
 			stopShoot(true)
 			return
 		end
-		bombPart.AssemblyLinearVelocity = dir.Unit * speed
-		camera.CFrame = CFrame.lookAt(camera.CFrame.Position:Lerp(bombPart.Position - dir.Unit * 12 + Vector3.new(0, 4, 0), math.clamp(dt * 10, 0, 1)), bombPart.Position)
+		if not currentBombPart.Anchored then
+			currentBombPart.AssemblyLinearVelocity = dir.Unit * speed
+		end
+		camera.CFrame = CFrame.lookAt(
+			camera.CFrame.Position:Lerp(
+				currentBombPart.Position - dir.Unit * 12 + Vector3.new(0, 4, 0),
+				math.clamp(dt * 10, 0, 1)
+			),
+			currentBombPart.Position
+		)
 	end)
 end)
 
