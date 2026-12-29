@@ -1,4 +1,4 @@
--- Karu hub v1 (Client UI + Điều khiển bom/vật thể)
+-- Karu hub v1.1 (Client UI + Grab bom trước rồi mới bắn)
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -14,6 +14,11 @@ local mode = "nearest" -- "nearest" | "selected"
 local selectedTarget = nil
 local selectedBomb = nil
 local currentBombPart = nil
+
+local isGrabbed = false
+local grabConn = nil
+local grabHighlight = nil
+
 local isShooting = false
 local shootConn = nil
 local panelOpen = false
@@ -98,7 +103,7 @@ toggleStroke.Thickness = 2
 toggleStroke.Parent = toggleBtn
 
 local panel = Instance.new("Frame")
-panel.Size = UDim2.fromOffset(220, 265) -- ✅ giảm chiều cao vì bỏ 1 nút
+panel.Size = UDim2.fromOffset(220, 265)
 panel.Position = UDim2.fromOffset(90, 120)
 panel.BackgroundColor3 = Color3.fromRGB(115, 118, 124)
 panel.Visible = false
@@ -108,7 +113,7 @@ Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 12)
 local title = Instance.new("TextButton")
 title.Size = UDim2.new(1, 0, 0, 34)
 title.BackgroundColor3 = Color3.fromRGB(45, 47, 52)
-title.Text = "Karu hub v1"
+title.Text = "Karu hub v1.1"
 title.TextColor3 = Color3.fromRGB(255, 255, 255)
 title.Font = Enum.Font.GothamBold
 title.TextSize = 15
@@ -137,13 +142,13 @@ local function makeBtn(text, yPos)
 end
 
 local shootBtn, shootStroke = makeBtn("bắn", 44)
-local nearestBtn, nearestStroke = makeBtn("người chơi gần nhất", 92)  -- ✅ đổi từ 140
-local selectBtn, selectStroke = makeBtn("chọn người chơi", 140)     -- ✅ đổi từ 188
+local nearestBtn, nearestStroke = makeBtn("người chơi gần nhất", 92)
+local selectBtn, selectStroke = makeBtn("chọn người chơi", 140)
 
 -- Khung tốc độ
 local speedFrame = Instance.new("Frame")
 speedFrame.Size = UDim2.new(1, -20, 0, 56)
-speedFrame.Position = UDim2.fromOffset(10, 192) -- ✅ đổi từ 240
+speedFrame.Position = UDim2.fromOffset(10, 192)
 speedFrame.BackgroundColor3 = Color3.fromRGB(150, 153, 160)
 speedFrame.Parent = panel
 Instance.new("UICorner", speedFrame).CornerRadius = UDim.new(0, 10)
@@ -238,6 +243,26 @@ local function refreshModeUI()
 	selectStroke.Enabled = (mode == "selected")
 end
 
+local function clearHighlight()
+	if grabHighlight then
+		grabHighlight:Destroy()
+		grabHighlight = nil
+	end
+end
+
+local function setHighlight(inst)
+	clearHighlight()
+	if not inst or not inst.Parent then return end
+	local hl = Instance.new("Highlight")
+	hl.FillColor = Color3.fromRGB(255, 180, 40)
+	hl.OutlineColor = Color3.fromRGB(255, 230, 120)
+	hl.FillTransparency = 0.65
+	hl.OutlineTransparency = 0
+	hl.Adornee = inst
+	hl.Parent = gui
+	grabHighlight = hl
+end
+
 local function loadPlayersSnapshot()
 	for _, child in ipairs(listFrame:GetChildren()) do
 		if child:IsA("TextButton") then
@@ -279,7 +304,6 @@ local function isBombName(name)
 	return string.find(nameLower, "bom") or string.find(nameLower, "bomb") or string.find(nameLower, "rocket")
 end
 
--- ✅ resolve bom thông minh (bắt cả Model và BasePart)
 local function resolveBomb(inst)
 	if not inst then return nil end
 	if isBombName(inst.Name) then
@@ -324,7 +348,52 @@ local function getNearestPlayer()
 	return best
 end
 
--- ✅ Bắn xong → dừng bom, trả camera về bình thường, "như chưa có chuyện gì"
+-- Thả grab (không xóa selectedBomb)
+local function stopGrab()
+	isGrabbed = false
+	if grabConn then
+		grabConn:Disconnect()
+		grabConn = nil
+	end
+end
+
+-- Giữ bom lơ lửng trước mặt sau khi click chọn
+local function startGrab(bombInst)
+	stopGrab()
+	local rootPart = getRoot(bombInst)
+	if not rootPart or not rootPart.Parent then return end
+
+	selectedBomb = bombInst
+	currentBombPart = rootPart
+	isGrabbed = true
+	setHighlight(bombInst)
+	shootBtn.Text = "bắn (đã giữ)"
+
+	grabConn = RunService.RenderStepped:Connect(function(dt)
+		if isShooting then return end
+		if not currentBombPart or not currentBombPart.Parent then
+			stopGrab()
+			clearHighlight()
+			selectedBomb = nil
+			currentBombPart = nil
+			shootBtn.Text = "bắn"
+			return
+		end
+
+		local char = player.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local holdCF = hrp and (hrp.CFrame * CFrame.new(0, 2.5, -7)) or (camera.CFrame * CFrame.new(0, -0.5, -8))
+
+		if not currentBombPart.Anchored then
+			currentBombPart.AssemblyLinearVelocity = Vector3.zero
+			currentBombPart.AssemblyAngularVelocity = Vector3.zero
+		end
+
+		local alpha = math.clamp(dt * 18, 0, 1)
+		currentBombPart.CFrame = currentBombPart.CFrame:Lerp(holdCF, alpha)
+	end)
+end
+
 local function stopShoot(restoreCam)
 	isShooting = false
 	shootStroke.Enabled = false
@@ -332,15 +401,16 @@ local function stopShoot(restoreCam)
 		shootConn:Disconnect()
 		shootConn = nil
 	end
-	-- Dừng bom lại, để vật lý game tự xử lý (rơi / nổ)
 	if currentBombPart and currentBombPart.Parent and not currentBombPart.Anchored then
 		currentBombPart.AssemblyLinearVelocity = Vector3.zero
 	end
 	currentBombPart = nil
-	-- Nếu bom đã biến mất (nổ) → reset để lần sau chọn lại
 	if selectedBomb and not selectedBomb.Parent then
 		selectedBomb = nil
 	end
+	clearHighlight()
+	shootBtn.Text = "bắn"
+
 	if restoreCam and player.Character then
 		local hum = player.Character:FindFirstChildOfClass("Humanoid")
 		if hum then
@@ -350,7 +420,6 @@ local function stopShoot(restoreCam)
 	end
 end
 
--- ✅ Kiểm tra điểm có nằm trong UI không (tránh raycast khi click panel)
 local function isPointInUI(pos)
 	for _, frame in ipairs({panel, toggleBtn, listContainer}) do
 		if frame.Visible then
@@ -364,9 +433,9 @@ local function isPointInUI(pos)
 	return false
 end
 
--- ✅ Chọn bom bằng cách click vào bom (raycast)
+-- ✅ Click vào bom → grab giữ bom trước mặt (chưa bắn ngay)
 UserInputService.InputBegan:Connect(function(input, gp)
-	if gp then return end
+	if gp or isShooting then return end
 	if UserInputService:GetFocusedTextBox() then return end
 	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
 		local pos = input.Position
@@ -380,7 +449,7 @@ UserInputService.InputBegan:Connect(function(input, gp)
 		if res and res.Instance then
 			local found = resolveBomb(res.Instance)
 			if found then
-				selectedBomb = found
+				startGrab(found)
 			end
 		end
 	end
@@ -422,19 +491,20 @@ plusBtn.MouseButton1Click:Connect(function()
 	speedVal.Text = tostring(speed)
 end)
 
+-- ✅ Bấm "bắn" → thả grab và phóng bom đi
 shootBtn.MouseButton1Click:Connect(function()
-	-- Đang bắn mà bấm lại → dừng
 	if isShooting then
 		stopShoot(true)
 		return
 	end
 
-	-- Chưa chọn bom → không làm gì
 	if not selectedBomb then return end
-
 	local bombPart = getRoot(selectedBomb)
 	if not bombPart or not bombPart.Parent then
+		stopGrab()
+		clearHighlight()
 		selectedBomb = nil
+		shootBtn.Text = "bắn"
 		return
 	end
 
@@ -444,9 +514,11 @@ shootBtn.MouseButton1Click:Connect(function()
 	local targetHrp = targetPlr.Character and targetPlr.Character:FindFirstChild("HumanoidRootPart")
 	if not targetHrp then return end
 
+	stopGrab() -- Nhả giữ để bom chính thức bay đi
 	currentBombPart = bombPart
 	isShooting = true
 	shootStroke.Enabled = true
+	shootBtn.Text = "dừng"
 	camera.CameraType = Enum.CameraType.Scriptable
 
 	shootConn = RunService.RenderStepped:Connect(function(dt)
@@ -461,7 +533,6 @@ shootBtn.MouseButton1Click:Connect(function()
 		end
 		local dir = (hrp.Position - currentBombPart.Position)
 		local dist = dir.Magnitude
-		-- Tới gần địch → dừng, trả lại bình thường
 		if dist < 4 then
 			stopShoot(true)
 			return
