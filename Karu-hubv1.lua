@@ -8,8 +8,8 @@ local player = Players.LocalPlayer
 local camera = Workspace.CurrentCamera
 
 -- Cấu hình mặc định
-local speed = 50
-local speedStep = 5
+local speed = 100          -- ✅ ĐÃ SỬA: mặc định 100
+local speedStep = 100      -- ✅ ĐÃ SỬA: mỗi lần cộng/trừ là 100
 local mode = "nearest" -- "nearest" | "selected"
 local selectedTarget = nil
 local selectedBomb = nil
@@ -436,7 +436,7 @@ restartListBtn.MouseButton1Click:Connect(function()
 end)
 
 minusBtn.MouseButton1Click:Connect(function()
-	speed = math.max(5, speed - speedStep)
+	speed = math.max(100, speed - speedStep)   -- ✅ ĐÃ SỬA: min = 100 để không âm
 	speedVal.Text = tostring(speed)
 end)
 
