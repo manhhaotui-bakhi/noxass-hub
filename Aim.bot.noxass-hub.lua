@@ -319,7 +319,6 @@ local function applyFlatSkyLightingNow()
 	end)
 end
 
--- Kiem tra xem co Sky/Atmosphere/Clouds "la" dang ton tai khong
 local function hasForeignSkyObjects()
 	for _, ch in ipairs(Lighting:GetChildren()) do
 		if ch.Name ~= "NoxassFlatSky" then
@@ -331,11 +330,9 @@ local function hasForeignSkyObjects()
 	return false
 end
 
--- Ep lai CustomFlatSky neu bi xoa / bi thay
 local function ensureFlatSkyExists()
 	if not FlatSkyEnforced then return end
 
-	-- Neu co sky la -> ghi nho & an di
 	for _, ch in ipairs(Lighting:GetChildren()) do
 		if ch.Name ~= "NoxassFlatSky" and (ch:IsA("Sky") or ch:IsA("Atmosphere") or ch:IsA("Clouds")) then
 			local found = false
@@ -349,7 +346,6 @@ local function ensureFlatSkyExists()
 		end
 	end
 
-	-- Tao lai CustomFlatSky neu chua co / da bi xoa
 	if not CustomFlatSky or not CustomFlatSky.Parent then
 		if CustomFlatSky then
 			pcall(function() CustomFlatSky:Destroy() end)
@@ -373,7 +369,6 @@ local function ensureFlatSkyExists()
 	applyFlatSkyLightingNow()
 end
 
--- Bat dau co che "guard": chan moi thay doi Lighting/Sky tu script game
 local function startFlatSkyGuard()
 	if FlatSkyEnforced then return end
 	FlatSkyEnforced = true
@@ -393,16 +388,11 @@ local function startFlatSkyGuard()
 					table.insert(SavedSkyObjects, { Inst = ch, Parent = ch.Parent })
 				end
 				pcall(function() ch.Parent = nil end)
-				-- Dam bao sky cua minh van con
 				task.defer(ensureFlatSkyExists)
 			end
 		end)
 	end
 
-	-- Theo doi Lighting.Changed: neu script khac doi Ambient/Fog/ClockTime -> ep lai
-	if not Lighting:FindFirstChild("NoxassSkyPropGuard") then
-		-- Dung 1 attribute de danh dau (khong can tao object)
-	end
 	if not _G.__NoxassLightingChangedConn or typeof(_G.__NoxassLightingChangedConn) ~= "RBXScriptConnection" or not _G.__NoxassLightingChangedConn.Connected then
 		_G.__NoxassLightingChangedConn = Lighting.Changed:Connect(function(prop)
 			if not FlatSkyEnforced then return end
@@ -412,7 +402,6 @@ local function startFlatSkyGuard()
 				or prop == "GlobalShadows"
 				or prop == "EnvironmentSpecularScale"
 				or prop == "EnvironmentDiffuseScale" then
-				-- Tranh ep lai ngay trong callback cua chinh minh -> defer 1 nhip
 				task.defer(function()
 					if FlatSkyEnforced then
 						applyFlatSkyLightingNow()
@@ -422,7 +411,6 @@ local function startFlatSkyGuard()
 		end)
 	end
 
-	-- Vong poll nhe 0.4s: neu sky la xuat hien (vd bi them vao nhung ChildAdded bi miss) hoac CustomFlatSky bi xoa -> ep lai
 	if not FlatSkyPollThread then
 		FlatSkyPollThread = task.spawn(function()
 			while FlatSkyEnforced do
@@ -436,7 +424,6 @@ local function startFlatSkyGuard()
 		end)
 	end
 
-	-- Bind o priority RAT THAP (sau tat ca) de kiem tra moi frame neu can
 	pcall(function() RunService:UnbindFromRenderStep(SkyWatchBindName) end)
 	RunService:BindToRenderStep(SkyWatchBindName, Enum.RenderPriority.Last.Value + 100, function()
 		if not FlatSkyEnforced then return end
@@ -880,7 +867,7 @@ local lastTargetCF = nil
 local smoothTargetPos = nil
 local SMOOTH_ALPHA = 0.35
 
--- Cache view-model da phat hien (tranh GetDescendants moi frame)
+-- Cache view-model da phat hien (giu lai cho tuong thich, khong dung nua)
 local ViewModelCache = {}
 local ViewModelCacheDirty = true
 
@@ -899,20 +886,10 @@ local function setCharacterAutoRotate(enabled)
 	end
 end
 
+-- [SUA] Khong doi CameraType sang Scriptable - camera game mac dinh chay binh thuong
 local function setCameraLockMode(enabled)
-	if not Camera then Camera = Workspace.CurrentCamera end
-	if not Camera then return end
-	if enabled then
-		if SavedCameraType == nil and Camera.CameraType ~= Enum.CameraType.Scriptable then
-			SavedCameraType = Camera.CameraType
-		end
-		Camera.CameraType = Enum.CameraType.Scriptable
-	elseif SavedCameraType ~= nil then
-		if Camera.CameraType == Enum.CameraType.Scriptable then
-			Camera.CameraType = SavedCameraType
-		end
-		SavedCameraType = nil
-	end
+	-- Khong lam gi: theo yeu cau khong doi Camera.CameraType sang Scriptable
+	-- Giu nguyen camera mac dinh cua game de tranh xung dot vong camera/spring
 end
 
 local function computeSmoothTarget(targetPos, dt)
@@ -925,180 +902,50 @@ local function computeSmoothTarget(targetPos, dt)
 	return smoothTargetPos
 end
 
--- Quet view-model trong Camera (va ca trong Workspace neu game dat o do)
--- Tra ve danh sach {part = BasePart, isPrimary, ownerModel}
-local function scanViewModelParts()
-	local parts = {}
-	if not Camera then return parts end
-
-	-- 1) Trong Camera: uu tien cac Model co PrimaryPart / HumanoidRootPart / Handle
-	local function collectFrom(container)
-		if not container then return end
-		for _, ch in ipairs(container:GetChildren()) do
-			if ch:IsA("Model") then
-				local mp = ch.PrimaryPart or ch:FindFirstChild("HumanoidRootPart") or ch:FindFirstChild("Handle") or ch:FindFirstChildWhichIsA("BasePart")
-				if mp and mp:IsA("BasePart") then
-					table.insert(parts, { part = mp, model = ch, isPrimary = true })
-				end
-			elseif ch:IsA("BasePart") and ch.Name ~= "NoxassFlatSky" then
-				-- view-model dang le ra trong Camera, mot so game dat part truc tiep
-				-- Loai tru cac part cua nhan vat
-				local isChar = false
-				if LocalPlayer.Character then
-					isChar = ch:IsDescendantOf(LocalPlayer.Character)
-				end
-				if not isChar then
-					table.insert(parts, { part = ch, model = ch.Parent, isPrimary = false })
-				end
-			end
-		end
-	end
-
-	collectFrom(Camera)
-	collectFrom(Workspace)
-
-	return parts
-end
-
-local function rebuildViewModelCache()
-	ViewModelCache = scanViewModelParts()
-	ViewModelCacheDirty = false
-end
-
--- Dong bo view-model: xoay theo vector aim (camPos -> aimPos), dong thoi khoa angular
+-- [SUA] Khong bom AssemblyAngularVelocity vao ViewModel/Workspace
+-- Viec xoay sung duoc xu ly truc tiep qua Handle CFrame o pinCharacterAndGunToTarget
 local function syncViewModelToAim(aimPos, camPos)
-	if ViewModelCacheDirty or #ViewModelCache == 0 then
-		rebuildViewModelCache()
-	end
-
-	if #ViewModelCache == 0 then return end
-
-	local aimDir = aimPos - camPos
-	if aimDir.Magnitude < 0.001 then return end
-	local lookCF = CFrame.lookAt(camPos, aimPos)
-
-	for i = #ViewModelCache, 1, -1 do
-		local entry = ViewModelCache[i]
-		local part = entry.part
-		if not part or not part.Parent then
-			table.remove(ViewModelCache, i)
-		else
-			pcall(function()
-				part.AssemblyAngularVelocity = Vector3.zero
-				-- Khong dat CFrame truc tiep neu part dang duoc Motor6D/constraint dieu khien,
-				-- chi khoa angular va huong toi uu:
-				-- Day la phan quan trong: neu la PrimaryPart cua Model view-model
-				-- thi giu nguyen CFrame cua no, chi "keo" huong = cach set
-				-- AngularVelocity mong muon de constraint/Motor6D quay theo.
-				-- Tuy nhien neu view-model la part tach roi (khong co Motor6D) -> dat lai CFrame.
-				local hasMotor = false
-				for _, c in ipairs(part:GetChildren()) do
-					if c:IsA("Motor6D") or c:IsA("Weld") or c:IsA("WeldConstraint") then
-						hasMotor = true
-						break
-					end
-				end
-
-				if not hasMotor then
-					-- Part tu do: ep CFrame bam aim
-					part.CFrame = lookCF
-				else
-					-- Co Motor/Weld: khong duoc phe constraint -> chi khung angular
-					-- va day angular velocity ve huong aim mong muon
-					local curLook = part.CFrame.LookVector
-					local desiredLook = aimDir.Unit
-					-- Tinh angular velocity de xoay look vector ve desired
-					local dot = math.clamp(curLook:Dot(desiredLook), -1, 1)
-					if dot < 0.99999 then
-						local axis = curLook:Cross(desiredLook)
-						if axis.Magnitude > 0.0001 then
-							axis = axis.Unit
-							local angle = math.acos(dot)
-							-- Dat angular velocity ti le goc
-							part.AssemblyAngularVelocity = axis * angle * 10
-						end
-					end
-				end
-			end)
-		end
-	end
+	-- no-op: da bo theo yeu cau
 end
 
--- ====== HAM CHINH: dong bo Character + Tool + ViewModel + Camera ======
-local function pinCharacterAndGunToTarget(targetPos, dt)
+-- [SUA] Chi xoay XZ HumanoidRootPart va xoay Handle (neu khong bi constraint)
+-- Khong ep AssemblyLinearVelocity, khong bom AssemblyAngularVelocity, khong dat Camera.CFrame
+local function pinCharacterAndGunToTarget(aimPos)
 	local char = LocalPlayer.Character
 	if not char then return end
-
-	local aimPos = targetPos
-	if dt then
-		aimPos = computeSmoothTarget(targetPos, dt)
-	else
-		smoothTargetPos = targetPos
-	end
+	if not aimPos then aimPos = smoothTargetPos end
+	if not aimPos then return end
 
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	if hum and hum.AutoRotate then
 		hum.AutoRotate = false
 	end
 
-	-- 1) Xoay nhan vat
+	-- 1) Xoay nhan vat quanh truc Y (XZ) - giu nguyen Y cua root
 	local root = char:FindFirstChild("HumanoidRootPart")
 	if root and root:IsA("BasePart") then
-		local toTarget = aimPos - root.Position
-		if toTarget.Magnitude > 0.05 then
-			local lookCF = CFrame.lookAt(root.Position, aimPos)
-			root.CFrame = lookCF
-			pcall(function()
-				root.AssemblyAngularVelocity = Vector3.zero
-				root.AssemblyLinearVelocity = Vector3.new(0, root.AssemblyLinearVelocity.Y, 0)
-			end)
+		local flatTarget = Vector3.new(aimPos.X, root.Position.Y, aimPos.Z)
+		if (flatTarget - root.Position).Magnitude > 0.01 then
+			root.CFrame = CFrame.lookAt(root.Position, flatTarget)
 		end
 	end
 
-	-- 2) Khoa angular than
-	for _, name in ipairs({ "UpperTorso", "Torso", "LowerTorso" }) do
-		local part = char:FindFirstChild(name)
-		if part and part:IsA("BasePart") then
-			pcall(function()
-				part.AssemblyAngularVelocity = Vector3.zero
-			end)
-		end
-	end
-
-	-- 3) Tool chinh (neu co)
+	-- 2) Xoay Tool/Handle neu co va khong bi constraint (khong pha Motor6D/Weld)
 	local tool = char:FindFirstChildOfClass("Tool")
 	if tool then
 		local handle = tool:FindFirstChild("Handle")
-		if handle and handle:IsA("BasePart") then
-			pcall(function()
-				handle.AssemblyAngularVelocity = Vector3.zero
-				if not handle.Anchored then
-					local grip = char:FindFirstChild("Right Arm") or char:FindFirstChild("RightHand")
-					if grip and grip:IsA("BasePart") then
-						handle.CFrame = CFrame.lookAt(handle.Position, aimPos)
-					end
+		if handle and handle:IsA("BasePart") and not handle.Anchored then
+			local hasConstraint = false
+			for _, c in ipairs(handle:GetChildren()) do
+				if c:IsA("Motor6D") or c:IsA("Weld") or c:IsA("WeldConstraint") then
+					hasConstraint = true
+					break
 				end
-			end)
-		end
-		for _, desc in ipairs(tool:GetDescendants()) do
-			if desc:IsA("BasePart") and not desc.Anchored then
-				pcall(function()
-					desc.AssemblyAngularVelocity = Vector3.zero
-				end)
+			end
+			if not hasConstraint then
+				handle.CFrame = CFrame.lookAt(handle.Position, aimPos)
 			end
 		end
-	end
-
-	-- 4) Camera huong ve target
-	if Camera then
-		local camPos = Camera.CFrame.Position
-		if root and root:IsA("BasePart") and (camPos - root.Position).Magnitude > 35 then
-			camPos = root.Position + Vector3.new(0, 1.5, 0)
-		end
-		Camera.CFrame = CFrame.lookAt(camPos, aimPos)
-
-		-- 5) Dong bo view-model theo aim
-		syncViewModelToAim(aimPos, camPos)
 	end
 end
 
@@ -1161,7 +1008,7 @@ pcall(function() RunService:UnbindFromRenderStep(LOCK_BIND_NAME) end)
 pcall(function() RunService:UnbindFromRenderStep(LOCK_CAM_LATE_BIND) end)
 pcall(function() RunService:UnbindFromRenderStep(VIEWMODEL_BIND_NAME) end)
 
--- =================== RENDER STEP: CAP NHAT MUC TIEU & CAMERA ===================
+-- =================== RENDER STEP: CAP NHAT MUC TIEU + LERP 1 LAN/FRAME ===================
 RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt)
 	Camera = Workspace.CurrentCamera
 	if not Camera then return end
@@ -1198,9 +1045,11 @@ RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1
 	lastLockedHead = lockedHead
 	if lockedHead then
 		lastTargetPos = lockedHead.Position
+		-- Lerp smoothTargetPos 1 lan duy nhat moi frame
+		computeSmoothTarget(lastTargetPos, dt)
 		setCharacterAutoRotate(false)
 		setCameraLockMode(true)
-		pinCharacterAndGunToTarget(lastTargetPos, dt)
+		pinCharacterAndGunToTarget(smoothTargetPos)
 	else
 		smoothTargetPos = nil
 		setCharacterAutoRotate(true)
@@ -1208,47 +1057,36 @@ RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1
 	end
 end)
 
--- =================== LATE RENDER: ON DINH SAU CAMERA + VIEWMODEL ===================
+-- =================== LATE RENDER: CHI GOI LAI PIN VOI CUNG SMOOTH POS ===================
 RunService:BindToRenderStep(LOCK_CAM_LATE_BIND, Enum.RenderPriority.Last.Value, function(dt)
 	if not lastLockedHead or not CONFIG.AimbotEnabled or LockSuspended then return end
 	if not (UserInputService.TouchEnabled or AimingHold) then return end
-	Camera = Workspace.CurrentCamera
-	if not Camera then return end
+	if not smoothTargetPos then return end
 
 	local lockedHead = getLockedHeadStrict(LockedPlayer)
 	if lockedHead then
 		lastLockedHead = lockedHead
 		lastTargetPos = lockedHead.Position
-		pinCharacterAndGunToTarget(lastTargetPos, dt)
+		-- Khong lerp lai - chi pin voi smoothTargetPos hien tai
+		pinCharacterAndGunToTarget(smoothTargetPos)
 	end
 end)
 
--- =================== VIEWMODEL SYNC: CHAY CUOI CUNG SAU TAT CA ===================
--- Day la buoc quan trong: sau khi camera spring / Motor6D cua game da update,
--- ta ep lai huong view-model 1 lan nua de khong bi "tro lai" huong cu.
+-- =================== VIEWMODEL SYNC: NO-OP (da bo angular velocity pumping) ===================
 RunService:BindToRenderStep(VIEWMODEL_BIND_NAME, Enum.RenderPriority.Last.Value + 1, function(dt)
 	if not CONFIG.AimbotEnabled or LockSuspended then return end
 	if not (UserInputService.TouchEnabled or AimingHold) then return end
 	if not smoothTargetPos then return end
-	Camera = Workspace.CurrentCamera
-	if not Camera then return end
-
-	-- Danh dau cache can quet lai neu so luong con thay doi bat thuong
-	if #ViewModelCache == 0 then
-		ViewModelCacheDirty = true
-	end
-
-	local camPos = Camera.CFrame.Position
-	syncViewModelToAim(smoothTargetPos, camPos)
+	-- Chi goi pin voi smoothTargetPos (Handle CFrame duoc xu ly ben trong)
+	pinCharacterAndGunToTarget(smoothTargetPos)
 end)
 
--- ViewModel cache co the bi thay doi khi Tool doi / character respawn
+-- ViewModel cache (giu lai cho tuong thich)
 LocalPlayer.CharacterAdded:Connect(function()
 	ViewModelCache = {}
 	ViewModelCacheDirty = true
 end)
 
--- Dinh ky quet lai cache view-model (0.5s) de bat duoc view-model moi xuat hien
 task.spawn(function()
 	while true do
 		task.wait(0.5)
