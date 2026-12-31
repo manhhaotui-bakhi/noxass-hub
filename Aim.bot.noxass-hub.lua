@@ -21,8 +21,8 @@ local CONFIG = {
 	AutoEnable = true,
 	AimbotEnabled = true,
 	EspEnabled = true,
-	LowTextureEnabled = true, -- Giam texture & hieu ung trang tri cho do lag
-	FOV = 140,                -- 1 - 250
+	LowTextureEnabled = true,
+	FOV = 140,
 	MinFOV = 1,
 	MaxFOV = 250,
 	TeamCheck = true,
@@ -30,7 +30,7 @@ local CONFIG = {
 	ShowFOV = true,
 	MaxDistance = 800,
 	EspColor = Color3.fromRGB(255, 85, 165),
-	FlatSkyColor = Color3.fromRGB(182, 188, 198), -- Mau bau troi xam sang phang nhu anh
+	FlatSkyColor = Color3.fromRGB(182, 188, 198),
 }
 
 CONFIG.AimbotEnabled = CONFIG.AutoEnable
@@ -87,6 +87,23 @@ UnaimBtn.Active = true
 UnaimBtn.Parent = ScreenGui
 addCorner(UnaimBtn, 10)
 addStroke(UnaimBtn, Color3.fromRGB(210, 220, 235), 1.2, 0.55)
+
+-- =================== NUT DOI MUC TIEU (CYCLE TARGET) ===================
+local CycleBtn = Instance.new("TextButton")
+CycleBtn.Name = "TopBarCycleTargetBtn"
+CycleBtn.Size = UDim2.fromOffset(44, 34)
+CycleBtn.Position = UDim2.fromOffset(224, 44) -- Ngay duoi nut Bo/Aim
+CycleBtn.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+CycleBtn.BackgroundTransparency = 0.55
+CycleBtn.Text = "Đổi"
+CycleBtn.TextColor3 = Color3.fromRGB(245, 248, 252)
+CycleBtn.TextTransparency = 0.15
+CycleBtn.TextSize = 11
+CycleBtn.Font = Enum.Font.GothamBold
+CycleBtn.Active = true
+CycleBtn.Parent = ScreenGui
+addCorner(CycleBtn, 10)
+addStroke(CycleBtn, Color3.fromRGB(180, 210, 235), 1.2, 0.55)
 
 -- =================== VONG FOV CAN GIUA TAM '+' ===================
 local FovCircle = Instance.new("Frame")
@@ -301,7 +318,6 @@ local function applyFlatSky(enable)
 		sky.StarCount = 0
 		sky.SunTextureId = ""
 		sky.MoonTextureId = ""
-		-- Khong gan anh -> bau troi mot mau phang sach
 		sky.SkyboxBk = ""
 		sky.SkyboxDn = ""
 		sky.SkyboxFt = ""
@@ -624,6 +640,64 @@ UnaimBtn.MouseButton1Click:Connect(function()
 	refreshToggles()
 end)
 
+-- =================== XU LY NUT DOI MUC TIEU ===================
+local function cycleTarget()
+	if LockSuspended or not CONFIG.AimbotEnabled then return end
+
+	Camera = Workspace.CurrentCamera
+	if not Camera then return end
+
+	local originPos = Camera.CFrame.Position
+	local vp = Camera.ViewportSize
+	local center = Vector2.new(vp.X * 0.5, vp.Y * 0.5)
+
+	-- Thu thap tat ca muc tieu hop le trong FOV
+	local candidates = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LockedPlayer then
+			local part = getHeadPart(plr)
+			if part and (part.Position - originPos).Magnitude <= CONFIG.MaxDistance then
+				local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+				if onScreen and screenPos.Z > 0 then
+					local dist2D = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+					if dist2D <= CONFIG.FOV then
+						table.insert(candidates, { plr = plr, dist = dist2D })
+					end
+				end
+			end
+		end
+	end
+
+	if #candidates == 0 then
+		-- Khong co muc tieu moi -> thu pick moi
+		LockedPlayer = pickNewLockedPlayer()
+		return
+	end
+
+	-- Sap xep gan nhat truoc
+	table.sort(candidates, function(a, b) return a.dist < b.dist end)
+
+	-- Chon muc tieu gan nhat khac voi muc tieu hien tai
+	for _, c in ipairs(candidates) do
+		if c.plr ~= LockedPlayer then
+			LockedPlayer = c.plr
+			lastLockedHead = getLockedHeadStrict(LockedPlayer)
+			return
+		end
+	end
+
+	-- Neu chi co 1 muc tieu trung voi LockedPlayer -> giu nguyen
+end
+
+CycleBtn.MouseButton1Click:Connect(function()
+	cycleTarget()
+	-- Hieu ung nhan nut
+	CycleBtn.BackgroundColor3 = Color3.fromRGB(70, 110, 150)
+	task.delay(0.12, function()
+		CycleBtn.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+	end)
+end)
+
 MenuBtn.MouseButton1Click:Connect(function()
 	MenuOpen = not MenuOpen
 	MainFrame.Visible = MenuOpen
@@ -672,6 +746,12 @@ local LOCK_CAM_LATE_BIND = "NoxassHardPinCamLate"
 local SavedAutoRotate = nil
 local SavedCameraType = nil
 
+-- Cache cho viec on dinh goc nhin
+local lastTargetPos = nil
+local lastTargetCF = nil
+local smoothTargetPos = nil
+local SMOOTH_ALPHA = 0.35 -- do muot (0 = cung, 1 = muot hoan toan)
+
 local function setCharacterAutoRotate(enabled)
 	local char = LocalPlayer.Character
 	local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -703,27 +783,60 @@ local function setCameraLockMode(enabled)
 	end
 end
 
-local function pinCharacterAndGunToTarget(targetPos)
+-- Ham on dinh: khong dat CFrame truc tiep len target ma lam muot nhe
+local function computeSmoothTarget(targetPos, dt)
+	if not smoothTargetPos then
+		smoothTargetPos = targetPos
+	else
+		-- Muot theo dt (30-60fps deu on)
+		local alpha = math.clamp(SMOOTH_ALPHA * (dt * 60), 0.05, 0.85)
+		smoothTargetPos = smoothTargetPos:Lerp(targetPos, alpha)
+	end
+	return smoothTargetPos
+end
+
+local function pinCharacterAndGunToTarget(targetPos, dt)
 	local char = LocalPlayer.Character
 	if not char then return end
+
+	local aimPos = targetPos
+	if dt then
+		aimPos = computeSmoothTarget(targetPos, dt)
+	else
+		smoothTargetPos = targetPos
+	end
 
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	if hum and hum.AutoRotate then
 		hum.AutoRotate = false
 	end
 
+	-- 1) Xoay nhan vat (HumanoidRootPart)
 	local root = char:FindFirstChild("HumanoidRootPart")
 	if root and root:IsA("BasePart") then
-		local toTarget = targetPos - root.Position
+		local toTarget = aimPos - root.Position
 		if toTarget.Magnitude > 0.05 then
-			local lookCF = CFrame.lookAt(root.Position, targetPos)
+			local lookCF = CFrame.lookAt(root.Position, aimPos)
 			root.CFrame = lookCF
 			pcall(function()
 				root.AssemblyAngularVelocity = Vector3.zero
+				-- Giam chong giat khi vat ly day
+				root.AssemblyLinearVelocity = Vector3.new(0, root.AssemblyLinearVelocity.Y, 0)
 			end)
 		end
 	end
 
+	-- 2) Xoay cac bo phan than (khong can thiet neu root da xoay, nhung on dinh hon)
+	for _, name in ipairs({ "UpperTorso", "Torso", "LowerTorso" }) do
+		local part = char:FindFirstChild(name)
+		if part and part:IsA("BasePart") then
+			pcall(function()
+				part.AssemblyAngularVelocity = Vector3.zero
+			end)
+		end
+	end
+
+	-- 3) Xoay vu khi (Tool) & view-model
 	local tool = char:FindFirstChildOfClass("Tool")
 	if tool then
 		local handle = tool:FindFirstChild("Handle")
@@ -733,7 +846,7 @@ local function pinCharacterAndGunToTarget(targetPos)
 				if not handle.Anchored then
 					local grip = char:FindFirstChild("Right Arm") or char:FindFirstChild("RightHand")
 					if grip and grip:IsA("BasePart") then
-						handle.CFrame = CFrame.lookAt(handle.Position, targetPos)
+						handle.CFrame = CFrame.lookAt(handle.Position, aimPos)
 					end
 				end
 			end)
@@ -747,12 +860,25 @@ local function pinCharacterAndGunToTarget(targetPos)
 		end
 	end
 
+	-- 4) View-model (neu co trong Camera)
 	if Camera then
+		for _, ch in ipairs(Camera:GetChildren()) do
+			if ch:IsA("Model") then
+				local rootPart = ch:FindFirstChild("HumanoidRootPart") or ch:FindFirstChild("Handle") or ch.PrimaryPart
+				if rootPart and rootPart:IsA("BasePart") then
+					pcall(function()
+						rootPart.AssemblyAngularVelocity = Vector3.zero
+					end)
+				end
+			end
+		end
+
+		-- 5) Camera huong ve target
 		local camPos = Camera.CFrame.Position
 		if root and root:IsA("BasePart") and (camPos - root.Position).Magnitude > 35 then
 			camPos = root.Position + Vector3.new(0, 1.5, 0)
 		end
-		Camera.CFrame = CFrame.lookAt(camPos, targetPos)
+		Camera.CFrame = CFrame.lookAt(camPos, aimPos)
 	end
 end
 
@@ -814,6 +940,7 @@ local lastLockedHead = nil
 pcall(function() RunService:UnbindFromRenderStep(LOCK_BIND_NAME) end)
 pcall(function() RunService:UnbindFromRenderStep(LOCK_CAM_LATE_BIND) end)
 
+-- =================== RENDER STEP: CAP NHAT MUC TIEU & CAMERA ===================
 RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt)
 	Camera = Workspace.CurrentCamera
 	if not Camera then return end
@@ -833,6 +960,9 @@ RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1
 	local shouldAim = CONFIG.AimbotEnabled and (not LockSuspended) and (UserInputService.TouchEnabled or AimingHold)
 	if not shouldAim then
 		lastLockedHead = nil
+		lastTargetPos = nil
+		lastTargetCF = nil
+		smoothTargetPos = nil
 		setCharacterAutoRotate(true)
 		setCameraLockMode(false)
 		return
@@ -846,29 +976,44 @@ RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1
 
 	lastLockedHead = lockedHead
 	if lockedHead then
+		lastTargetPos = lockedHead.Position
 		setCharacterAutoRotate(false)
 		setCameraLockMode(true)
-		pinCharacterAndGunToTarget(lockedHead.Position)
+		-- Cap nhat lan dau voi dt
+		pinCharacterAndGunToTarget(lastTargetPos, dt)
 	else
+		smoothTargetPos = nil
 		setCharacterAutoRotate(true)
 		setCameraLockMode(false)
 	end
 end)
 
-RunService:BindToRenderStep(LOCK_CAM_LATE_BIND, Enum.RenderPriority.Last.Value, function()
+-- =================== LATE RENDER: ON DINH SAU KHI CAMERA DA CAP NHAT ===================
+RunService:BindToRenderStep(LOCK_CAM_LATE_BIND, Enum.RenderPriority.Last.Value, function(dt)
 	if not lastLockedHead or not CONFIG.AimbotEnabled or LockSuspended then return end
 	if not (UserInputService.TouchEnabled or AimingHold) then return end
 	Camera = Workspace.CurrentCamera
 	if not Camera then return end
-	pinCharacterAndGunToTarget(lastLockedHead.Position)
+
+	local lockedHead = getLockedHeadStrict(LockedPlayer)
+	if lockedHead then
+		lastLockedHead = lockedHead
+		lastTargetPos = lockedHead.Position
+		pinCharacterAndGunToTarget(lastTargetPos, dt)
+	end
 end)
 
-RunService.RenderStepped:Connect(function()
+RunService.RenderStepped:Connect(function(dt)
 	if not lastLockedHead or not CONFIG.AimbotEnabled or LockSuspended then return end
 	if not (UserInputService.TouchEnabled or AimingHold) then return end
 	Camera = Workspace.CurrentCamera
 	if not Camera then return end
-	pinCharacterAndGunToTarget(lastLockedHead.Position)
+
+	local lockedHead = getLockedHeadStrict(LockedPlayer)
+	if lockedHead then
+		lastTargetPos = lockedHead.Position
+		pinCharacterAndGunToTarget(lastTargetPos, dt)
+	end
 end)
 
 refreshToggles()
