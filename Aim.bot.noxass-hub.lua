@@ -30,6 +30,7 @@ local CONFIG = {
 	ShowFOV = true,
 	MaxDistance = 800,
 	EspColor = Color3.fromRGB(255, 85, 165),
+	FlatSkyColor = Color3.fromRGB(182, 188, 198), -- Mau bau troi xam sang phang nhu anh
 }
 
 CONFIG.AimbotEnabled = CONFIG.AutoEnable
@@ -248,17 +249,103 @@ SliderHint.Font = Enum.Font.Gotham
 SliderHint.TextXAlignment = Enum.TextXAlignment.Left
 SliderHint.Parent = MainFrame
 
--- =================== GIAM TEXTURE & HIEU UNG TRANG TRI ===================
+-- =================== GIAM TEXTURE, AN TRANG TRI & DOI BAU TROI PHANG ===================
 local LowTexApplied = false
 local SavedLighting = nil
 local SavedParts = {}
 local SavedEffects = {}
+local SavedSurfaceAppearances = {}
+local SavedMaterialVariants = {}
+local SavedSkyObjects = {}
+local CustomFlatSky = nil
+
+local function isPlayerOrToolPart(obj)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Character and obj:IsDescendantOf(plr.Character) then
+			return true
+		end
+	end
+	if Camera and obj:IsDescendantOf(Camera) then
+		return true
+	end
+	return false
+end
+
+local function isCollidableSurface(part)
+	if not part:IsA("BasePart") then return false end
+	if part.CanCollide then return true end
+	if part:IsA("Terrain") then return true end
+	return false
+end
+
+local function applyFlatSky(enable)
+	if enable then
+		SavedSkyObjects = {}
+		for _, ch in ipairs(Lighting:GetChildren()) do
+			if ch:IsA("Sky") or ch:IsA("Atmosphere") or ch:IsA("Clouds") then
+				if ch.Name ~= "NoxassFlatSky" then
+					table.insert(SavedSkyObjects, { Inst = ch, Parent = ch.Parent })
+					pcall(function() ch.Parent = nil end)
+				end
+			end
+		end
+
+		if CustomFlatSky then
+			pcall(function() CustomFlatSky:Destroy() end)
+			CustomFlatSky = nil
+		end
+
+		local sky = Instance.new("Sky")
+		sky.Name = "NoxassFlatSky"
+		sky.CelestialBodiesShown = false
+		sky.StarCount = 0
+		sky.SunTextureId = ""
+		sky.MoonTextureId = ""
+		-- Khong gan anh -> bau troi mot mau phang sach
+		sky.SkyboxBk = ""
+		sky.SkyboxDn = ""
+		sky.SkyboxFt = ""
+		sky.SkyboxLf = ""
+		sky.SkyboxRt = ""
+		sky.SkyboxUp = ""
+		sky.Parent = Lighting
+		CustomFlatSky = sky
+
+		pcall(function()
+			Lighting.ClockTime = 14
+			Lighting.Brightness = 2
+			Lighting.Ambient = CONFIG.FlatSkyColor
+			Lighting.OutdoorAmbient = CONFIG.FlatSkyColor
+			Lighting.FogColor = CONFIG.FlatSkyColor
+			Lighting.FogStart = 120
+			Lighting.FogEnd = 900
+		end)
+	else
+		if CustomFlatSky then
+			pcall(function() CustomFlatSky:Destroy() end)
+			CustomFlatSky = nil
+		end
+		for _, data in ipairs(SavedSkyObjects) do
+			if data.Inst then
+				pcall(function() data.Inst.Parent = data.Parent end)
+			end
+		end
+		SavedSkyObjects = {}
+	end
+end
 
 local function applyLowTexture(enable)
 	if enable then
 		if SavedLighting == nil then
 			SavedLighting = {
 				GlobalShadows = Lighting.GlobalShadows,
+				ClockTime = Lighting.ClockTime,
+				Brightness = Lighting.Brightness,
+				Ambient = Lighting.Ambient,
+				OutdoorAmbient = Lighting.OutdoorAmbient,
+				FogColor = Lighting.FogColor,
+				FogStart = Lighting.FogStart,
+				FogEnd = Lighting.FogEnd,
 				EnvironmentSpecularScale = pcall(function() return Lighting.EnvironmentSpecularScale end) and Lighting.EnvironmentSpecularScale or nil,
 				EnvironmentDiffuseScale = pcall(function() return Lighting.EnvironmentDiffuseScale end) and Lighting.EnvironmentDiffuseScale or nil,
 			}
@@ -269,14 +356,44 @@ local function applyLowTexture(enable)
 			if SavedLighting.EnvironmentDiffuseScale ~= nil then Lighting.EnvironmentDiffuseScale = 0 end
 		end)
 
+		applyFlatSky(true)
+
 		for _, obj in ipairs(Workspace:GetDescendants()) do
-			if obj:IsA("BasePart") then
+			if obj:IsA("MaterialVariant") then
+				if SavedMaterialVariants[obj] == nil then
+					SavedMaterialVariants[obj] = { Parent = obj.Parent, Material = obj.Material }
+				end
+				pcall(function() obj.Parent = nil end)
+			elseif obj:IsA("SurfaceAppearance") then
+				if SavedSurfaceAppearances[obj] == nil then
+					SavedSurfaceAppearances[obj] = { Parent = obj.Parent }
+				end
+				pcall(function() obj.Parent = nil end)
+			elseif obj:IsA("BasePart") then
+				if isPlayerOrToolPart(obj) then
+					continue
+				end
 				if SavedParts[obj] == nil then
-					SavedParts[obj] = { Material = obj.Material, CastShadow = obj.CastShadow }
+					SavedParts[obj] = {
+						Material = obj.Material,
+						MaterialVariant = pcall(function() return obj.MaterialVariant end) and obj.MaterialVariant or "",
+						CastShadow = obj.CastShadow,
+						Transparency = obj.Transparency,
+						LocalTransparencyModifier = obj.LocalTransparencyModifier,
+						WasCollidable = isCollidableSurface(obj),
+					}
 				end
 				pcall(function()
-					obj.Material = Enum.Material.SmoothPlastic
 					obj.CastShadow = false
+					if pcall(function() return obj.MaterialVariant end) then
+						obj.MaterialVariant = ""
+					end
+					if isCollidableSurface(obj) then
+						obj.Material = Enum.Material.SmoothPlastic
+					else
+						obj.Transparency = 1
+						obj.LocalTransparencyModifier = 1
+					end
 				end)
 			elseif obj:IsA("Decal") or obj:IsA("Texture") then
 				if SavedEffects[obj] == nil then
@@ -297,18 +414,42 @@ local function applyLowTexture(enable)
 		end
 		LowTexApplied = true
 	elseif LowTexApplied then
+		applyFlatSky(false)
+
 		if SavedLighting then
 			pcall(function()
 				Lighting.GlobalShadows = SavedLighting.GlobalShadows
+				Lighting.ClockTime = SavedLighting.ClockTime
+				Lighting.Brightness = SavedLighting.Brightness
+				Lighting.Ambient = SavedLighting.Ambient
+				Lighting.OutdoorAmbient = SavedLighting.OutdoorAmbient
+				Lighting.FogColor = SavedLighting.FogColor
+				Lighting.FogStart = SavedLighting.FogStart
+				Lighting.FogEnd = SavedLighting.FogEnd
 				if SavedLighting.EnvironmentSpecularScale ~= nil then Lighting.EnvironmentSpecularScale = SavedLighting.EnvironmentSpecularScale end
 				if SavedLighting.EnvironmentDiffuseScale ~= nil then Lighting.EnvironmentDiffuseScale = SavedLighting.EnvironmentDiffuseScale end
 			end)
+		end
+		for obj, data in pairs(SavedMaterialVariants) do
+			if obj then
+				pcall(function() obj.Parent = data.Parent end)
+			end
+		end
+		for obj, data in pairs(SavedSurfaceAppearances) do
+			if obj then
+				pcall(function() obj.Parent = data.Parent end)
+			end
 		end
 		for obj, data in pairs(SavedParts) do
 			if obj and obj.Parent then
 				pcall(function()
 					obj.Material = data.Material
+					if pcall(function() return obj.MaterialVariant end) and data.MaterialVariant ~= nil then
+						obj.MaterialVariant = data.MaterialVariant
+					end
 					obj.CastShadow = data.CastShadow
+					obj.Transparency = data.Transparency
+					obj.LocalTransparencyModifier = data.LocalTransparencyModifier
 				end)
 			end
 		end
@@ -323,6 +464,10 @@ local function applyLowTexture(enable)
 				end)
 			end
 		end
+		SavedMaterialVariants = {}
+		SavedSurfaceAppearances = {}
+		SavedParts = {}
+		SavedEffects = {}
 		LowTexApplied = false
 	end
 end
@@ -521,9 +666,11 @@ UserInputService.InputEnded:Connect(function(input)
 	end
 end)
 
--- =================== AIM QUAY CA NHAN VAT + SUNG ===================
+-- =================== AIM QUAY CA NHAN VAT + SUNG + CAMERA ===================
 local LOCK_BIND_NAME = "NoxassHardPinBind"
+local LOCK_CAM_LATE_BIND = "NoxassHardPinCamLate"
 local SavedAutoRotate = nil
+local SavedCameraType = nil
 
 local function setCharacterAutoRotate(enabled)
 	local char = LocalPlayer.Character
@@ -540,6 +687,22 @@ local function setCharacterAutoRotate(enabled)
 	end
 end
 
+local function setCameraLockMode(enabled)
+	if not Camera then Camera = Workspace.CurrentCamera end
+	if not Camera then return end
+	if enabled then
+		if SavedCameraType == nil and Camera.CameraType ~= Enum.CameraType.Scriptable then
+			SavedCameraType = Camera.CameraType
+		end
+		Camera.CameraType = Enum.CameraType.Scriptable
+	elseif SavedCameraType ~= nil then
+		if Camera.CameraType == Enum.CameraType.Scriptable then
+			Camera.CameraType = SavedCameraType
+		end
+		SavedCameraType = nil
+	end
+end
+
 local function pinCharacterAndGunToTarget(targetPos)
 	local char = LocalPlayer.Character
 	if not char then return end
@@ -551,20 +714,45 @@ local function pinCharacterAndGunToTarget(targetPos)
 
 	local root = char:FindFirstChild("HumanoidRootPart")
 	if root and root:IsA("BasePart") then
-		local toTargetXZ = Vector3.new(targetPos.X - root.Position.X, 0, targetPos.Z - root.Position.Z)
-		if toTargetXZ.Magnitude > 0.05 then
-			root.CFrame = CFrame.lookAt(root.Position, root.Position + toTargetXZ.Unit)
+		local toTarget = targetPos - root.Position
+		if toTarget.Magnitude > 0.05 then
+			local lookCF = CFrame.lookAt(root.Position, targetPos)
+			root.CFrame = lookCF
+			pcall(function()
+				root.AssemblyAngularVelocity = Vector3.zero
+			end)
 		end
 	end
 
 	local tool = char:FindFirstChildOfClass("Tool")
 	if tool then
 		local handle = tool:FindFirstChild("Handle")
-		if handle and handle:IsA("BasePart") and not handle.Anchored then
+		if handle and handle:IsA("BasePart") then
 			pcall(function()
 				handle.AssemblyAngularVelocity = Vector3.zero
+				if not handle.Anchored then
+					local grip = char:FindFirstChild("Right Arm") or char:FindFirstChild("RightHand")
+					if grip and grip:IsA("BasePart") then
+						handle.CFrame = CFrame.lookAt(handle.Position, targetPos)
+					end
+				end
 			end)
 		end
+		for _, desc in ipairs(tool:GetDescendants()) do
+			if desc:IsA("BasePart") and not desc.Anchored then
+				pcall(function()
+					desc.AssemblyAngularVelocity = Vector3.zero
+				end)
+			end
+		end
+	end
+
+	if Camera then
+		local camPos = Camera.CFrame.Position
+		if root and root:IsA("BasePart") and (camPos - root.Position).Magnitude > 35 then
+			camPos = root.Position + Vector3.new(0, 1.5, 0)
+		end
+		Camera.CFrame = CFrame.lookAt(camPos, targetPos)
 	end
 end
 
@@ -624,6 +812,7 @@ local espAccum = 0
 local lastLockedHead = nil
 
 pcall(function() RunService:UnbindFromRenderStep(LOCK_BIND_NAME) end)
+pcall(function() RunService:UnbindFromRenderStep(LOCK_CAM_LATE_BIND) end)
 
 RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt)
 	Camera = Workspace.CurrentCamera
@@ -645,6 +834,7 @@ RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1
 	if not shouldAim then
 		lastLockedHead = nil
 		setCharacterAutoRotate(true)
+		setCameraLockMode(false)
 		return
 	end
 
@@ -657,11 +847,20 @@ RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1
 	lastLockedHead = lockedHead
 	if lockedHead then
 		setCharacterAutoRotate(false)
+		setCameraLockMode(true)
 		pinCharacterAndGunToTarget(lockedHead.Position)
-		Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, lockedHead.Position)
 	else
 		setCharacterAutoRotate(true)
+		setCameraLockMode(false)
 	end
+end)
+
+RunService:BindToRenderStep(LOCK_CAM_LATE_BIND, Enum.RenderPriority.Last.Value, function()
+	if not lastLockedHead or not CONFIG.AimbotEnabled or LockSuspended then return end
+	if not (UserInputService.TouchEnabled or AimingHold) then return end
+	Camera = Workspace.CurrentCamera
+	if not Camera then return end
+	pinCharacterAndGunToTarget(lastLockedHead.Position)
 end)
 
 RunService.RenderStepped:Connect(function()
@@ -670,7 +869,6 @@ RunService.RenderStepped:Connect(function()
 	Camera = Workspace.CurrentCamera
 	if not Camera then return end
 	pinCharacterAndGunToTarget(lastLockedHead.Position)
-	Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, lastLockedHead.Position)
 end)
 
 refreshToggles()
