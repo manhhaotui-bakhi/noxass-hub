@@ -886,10 +886,21 @@ local function setCharacterAutoRotate(enabled)
 	end
 end
 
--- [SUA] Khong doi CameraType sang Scriptable - camera game mac dinh chay binh thuong
+-- Giu nguyen dinh nghia ham, KHONG goi trong 2 bind nua
 local function setCameraLockMode(enabled)
-	-- Khong lam gi: theo yeu cau khong doi Camera.CameraType sang Scriptable
-	-- Giu nguyen camera mac dinh cua game de tranh xung dot vong camera/spring
+	if not Camera then Camera = Workspace.CurrentCamera end
+	if not Camera then return end
+	if enabled then
+		if SavedCameraType == nil and Camera.CameraType ~= Enum.CameraType.Scriptable then
+			SavedCameraType = Camera.CameraType
+		end
+		Camera.CameraType = Enum.CameraType.Scriptable
+	elseif SavedCameraType ~= nil then
+		if Camera.CameraType == Enum.CameraType.Scriptable then
+			Camera.CameraType = SavedCameraType
+		end
+		SavedCameraType = nil
+	end
 end
 
 local function computeSmoothTarget(targetPos, dt)
@@ -903,34 +914,37 @@ local function computeSmoothTarget(targetPos, dt)
 end
 
 -- [SUA] Khong bom AssemblyAngularVelocity vao ViewModel/Workspace
--- Viec xoay sung duoc xu ly truc tiep qua Handle CFrame o pinCharacterAndGunToTarget
 local function syncViewModelToAim(aimPos, camPos)
 	-- no-op: da bo theo yeu cau
 end
 
--- [SUA] Chi xoay XZ HumanoidRootPart va xoay Handle (neu khong bi constraint)
--- Khong ep AssemblyLinearVelocity, khong bom AssemblyAngularVelocity, khong dat Camera.CFrame
-local function pinCharacterAndGunToTarget(aimPos)
+-- [SUA] Ham chinh:
+--   - Chi xoay HumanoidRootPart quanh XZ (giu Y)
+--   - Xoay Handle neu khong bi constraint (khong pha Motor6D/Weld)
+--   - Set Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, targetPos)
+--   - KHONG dong toi AssemblyLinearVelocity / AssemblyAngularVelocity
+--   - KHONG doi Camera.CameraType
+local function pinCharacterAndGunToTarget(targetPos)
 	local char = LocalPlayer.Character
 	if not char then return end
-	if not aimPos then aimPos = smoothTargetPos end
-	if not aimPos then return end
+	if not targetPos then targetPos = smoothTargetPos end
+	if not targetPos then return end
 
 	local hum = char:FindFirstChildOfClass("Humanoid")
 	if hum and hum.AutoRotate then
 		hum.AutoRotate = false
 	end
 
-	-- 1) Xoay nhan vat quanh truc Y (XZ) - giu nguyen Y cua root
+	-- 1) Xoay nhan vat quanh truc Y (mat phang XZ)
 	local root = char:FindFirstChild("HumanoidRootPart")
 	if root and root:IsA("BasePart") then
-		local flatTarget = Vector3.new(aimPos.X, root.Position.Y, aimPos.Z)
+		local flatTarget = Vector3.new(targetPos.X, root.Position.Y, targetPos.Z)
 		if (flatTarget - root.Position).Magnitude > 0.01 then
 			root.CFrame = CFrame.lookAt(root.Position, flatTarget)
 		end
 	end
 
-	-- 2) Xoay Tool/Handle neu co va khong bi constraint (khong pha Motor6D/Weld)
+	-- 2) Xoay Tool/Handle neu co va khong bi constraint
 	local tool = char:FindFirstChildOfClass("Tool")
 	if tool then
 		local handle = tool:FindFirstChild("Handle")
@@ -943,9 +957,14 @@ local function pinCharacterAndGunToTarget(aimPos)
 				end
 			end
 			if not hasConstraint then
-				handle.CFrame = CFrame.lookAt(handle.Position, aimPos)
+				handle.CFrame = CFrame.lookAt(handle.Position, targetPos)
 			end
 		end
+	end
+
+	-- 3) Camera huong ve target (giu vi tri camera hien tai)
+	if Camera then
+		Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, targetPos)
 	end
 end
 
@@ -1009,6 +1028,7 @@ pcall(function() RunService:UnbindFromRenderStep(LOCK_CAM_LATE_BIND) end)
 pcall(function() RunService:UnbindFromRenderStep(VIEWMODEL_BIND_NAME) end)
 
 -- =================== RENDER STEP: CAP NHAT MUC TIEU + LERP 1 LAN/FRAME ===================
+-- [SUA] Khong goi setCameraLockMode(true) - giu nguyen CameraType game
 RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1, function(dt)
 	Camera = Workspace.CurrentCamera
 	if not Camera then return end
@@ -1032,7 +1052,7 @@ RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1
 		lastTargetCF = nil
 		smoothTargetPos = nil
 		setCharacterAutoRotate(true)
-		setCameraLockMode(false)
+		-- [SUA] Khong goi setCameraLockMode(false) -> CameraType giu nguyen
 		return
 	end
 
@@ -1045,30 +1065,31 @@ RunService:BindToRenderStep(LOCK_BIND_NAME, Enum.RenderPriority.Camera.Value + 1
 	lastLockedHead = lockedHead
 	if lockedHead then
 		lastTargetPos = lockedHead.Position
-		-- Lerp smoothTargetPos 1 lan duy nhat moi frame
 		computeSmoothTarget(lastTargetPos, dt)
 		setCharacterAutoRotate(false)
-		setCameraLockMode(true)
+		-- [SUA] Khong goi setCameraLockMode(true) - giu CameraType game
 		pinCharacterAndGunToTarget(smoothTargetPos)
 	else
 		smoothTargetPos = nil
 		setCharacterAutoRotate(true)
-		setCameraLockMode(false)
+		-- [SUA] Khong goi setCameraLockMode(false)
 	end
 end)
 
--- =================== LATE RENDER: CHI GOI LAI PIN VOI CUNG SMOOTH POS ===================
+-- =================== LATE RENDER: EP LAI CAMERA.CFRAME NHIN VE HEAD ===================
+-- [SUA] Khong goi smoothing, khong pin lai - chi ep Camera.CFrame nhin ve head hien tai
 RunService:BindToRenderStep(LOCK_CAM_LATE_BIND, Enum.RenderPriority.Last.Value, function(dt)
 	if not lastLockedHead or not CONFIG.AimbotEnabled or LockSuspended then return end
 	if not (UserInputService.TouchEnabled or AimingHold) then return end
-	if not smoothTargetPos then return end
 
-	local lockedHead = getLockedHeadStrict(LockedPlayer)
-	if lockedHead then
-		lastLockedHead = lockedHead
-		lastTargetPos = lockedHead.Position
-		-- Khong lerp lai - chi pin voi smoothTargetPos hien tai
-		pinCharacterAndGunToTarget(smoothTargetPos)
+	Camera = Workspace.CurrentCamera
+	if not Camera then return end
+
+	local head = getLockedHeadStrict(LockedPlayer)
+	if head then
+		lastLockedHead = head
+		-- Ep lai huong camera ve head hien tai (khong smoothing)
+		Camera.CFrame = CFrame.lookAt(Camera.CFrame.Position, head.Position)
 	end
 end)
 
