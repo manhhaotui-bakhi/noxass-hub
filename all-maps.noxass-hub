@@ -1,0 +1,459 @@
+-- Roblox LocalScript: RBL Circle Toggle Menu (Speed 1-100, Jump 1-100, FOV 60-125, ESP)
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local camera = workspace.CurrentCamera
+
+local DEFAULTS = {
+	Speed = 16,
+	Jump = 50,
+	FOV = 70,
+	ESP = false,
+}
+
+local state = {
+	Speed = DEFAULTS.Speed,
+	Jump = DEFAULTS.Jump,
+	FOV = DEFAULTS.FOV,
+	ESP = DEFAULTS.ESP,
+	MenuOpen = false,
+}
+
+-- Lưu giá trị gốc của nhân vật nếu có
+local function captureCharacterDefaults(character)
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		DEFAULTS.Speed = math.clamp(math.round(humanoid.WalkSpeed), 1, 100)
+		if humanoid.UseJumpPower then
+			DEFAULTS.Jump = math.clamp(math.round(humanoid.JumpPower), 1, 100)
+		else
+			DEFAULTS.Jump = math.clamp(math.round(humanoid.JumpHeight), 1, 100)
+		end
+		state.Speed = DEFAULTS.Speed
+		state.Jump = DEFAULTS.Jump
+	end
+end
+
+local function applyCharacterStats(character)
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if not humanoid then return end
+
+	humanoid.WalkSpeed = math.clamp(state.Speed, 1, 100)
+	if humanoid.UseJumpPower then
+		humanoid.JumpPower = math.clamp(state.Jump, 1, 100)
+	else
+		humanoid.JumpHeight = math.clamp(state.Jump, 1, 100)
+	end
+end
+
+local function applyFOV()
+	if workspace.CurrentCamera then
+		camera = workspace.CurrentCamera
+		camera.FieldOfView = math.clamp(state.FOV, 60, 125)
+	end
+end
+
+-- ================= ESP SYSTEM =================
+local espObjects = {}
+
+local function clearESPForPlayer(targetPlayer)
+	local entry = espObjects[targetPlayer]
+	if entry then
+		if entry.Highlight then entry.Highlight:Destroy() end
+		if entry.Billboard then entry.Billboard:Destroy() end
+		espObjects[targetPlayer] = nil
+	end
+end
+
+local function updateESPForPlayer(targetPlayer)
+	if targetPlayer == player then return end
+	if not state.ESP then
+		clearESPForPlayer(targetPlayer)
+		return
+	end
+
+	local char = targetPlayer.Character
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+	if not (char and root and humanoid and humanoid.Health > 0) then
+		clearESPForPlayer(targetPlayer)
+		return
+	end
+
+	local entry = espObjects[targetPlayer]
+	if not entry then
+		local hl = Instance.new("Highlight")
+		hl.Name = "RBL_ESP_Highlight"
+		hl.FillColor = Color3.fromRGB(255, 70, 140)
+		hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+		hl.FillTransparency = 0.55
+		hl.OutlineTransparency = 0
+		hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+		hl.Adornee = char
+		hl.Parent = char
+
+		local bb = Instance.new("BillboardGui")
+		bb.Name = "RBL_ESP_Tag"
+		bb.Adornee = root
+		bb.Size = UDim2.fromOffset(160, 36)
+		bb.StudsOffset = Vector3.new(0, 3.2, 0)
+		bb.AlwaysOnTop = true
+		bb.Parent = char
+
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromScale(1, 1)
+		label.BackgroundTransparency = 1
+		label.TextColor3 = Color3.fromRGB(255, 255, 255)
+		label.TextStrokeTransparency = 0.2
+		label.Font = Enum.Font.GothamBold
+		label.TextSize = 13
+		label.Parent = bb
+
+		entry = { Highlight = hl, Billboard = bb, Label = label }
+		espObjects[targetPlayer] = entry
+	else
+		entry.Highlight.Adornee = char
+		entry.Billboard.Adornee = root
+	end
+
+	local myRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	local distText = ""
+	if myRoot then
+		local dist = math.round((root.Position - myRoot.Position).Magnitude)
+		distText = " [" .. tostring(dist) .. "m]"
+	end
+	entry.Label.Text = targetPlayer.DisplayName .. distText
+end
+
+local function refreshAllESP()
+	for _, plr in ipairs(Players:GetPlayers()) do
+		updateESPForPlayer(plr)
+	end
+end
+
+-- ================= UI SETUP =================
+local playerGui = player:WaitForChild("PlayerGui")
+
+local oldGui = playerGui:FindFirstChild("RBL_Control_GUI")
+if oldGui then
+	oldGui:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "RBL_Control_GUI"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = playerGui
+
+-- Tìm logo RBL nếu có trong PlayerGui để đặt nút tròn ngay dưới
+local function findRBLLogo()
+	for _, gui in ipairs(playerGui:GetChildren()) do
+		if gui ~= screenGui and gui:IsA("ScreenGui") then
+			for _, obj in ipairs(gui:GetDescendants()) do
+				if obj:IsA("GuiObject") then
+					local n = string.lower(obj.Name)
+					if string.find(n, "rbl") and (string.find(n, "logo") or obj:IsA("ImageLabel") or obj:IsA("ImageButton")) then
+						return obj
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local circleBtn = Instance.new("ImageButton")
+circleBtn.Name = "RBL_Circle_Button"
+circleBtn.Size = UDim2.fromOffset(52, 52)
+circleBtn.Position = UDim2.fromOffset(20, 82)
+circleBtn.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+circleBtn.BorderSizePixel = 0
+circleBtn.AutoButtonColor = true
+circleBtn.Parent = screenGui
+
+local circleCorner = Instance.new("UICorner")
+circleCorner.CornerRadius = UDim.new(1, 0)
+circleCorner.Parent = circleBtn
+
+local circleStroke = Instance.new("UIStroke")
+circleStroke.Color = Color3.fromRGB(255, 105, 180)
+circleStroke.Thickness = 2
+circleStroke.Parent = circleBtn
+
+local circleText = Instance.new("TextLabel")
+circleText.Size = UDim2.fromScale(1, 1)
+circleText.BackgroundTransparency = 1
+circleText.Text = "RBL"
+circleText.TextColor3 = Color3.fromRGB(255, 255, 255)
+circleText.Font = Enum.Font.GothamBlack
+circleText.TextSize = 14
+circleText.Parent = circleBtn
+
+local function updateCirclePosition()
+	local logo = findRBLLogo()
+	if logo and logo.AbsoluteSize.X > 0 then
+		local pos = logo.AbsolutePosition
+		local size = logo.AbsoluteSize
+		local centerX = pos.X + (size.X * 0.5) - (circleBtn.AbsoluteSize.X * 0.5)
+		local belowY = pos.Y + size.Y + 8
+		circleBtn.Position = UDim2.fromOffset(math.round(centerX), math.round(belowY))
+	end
+end
+
+task.defer(updateCirclePosition)
+
+-- Menu Frame
+local menuFrame = Instance.new("Frame")
+menuFrame.Name = "RBL_Menu"
+menuFrame.Size = UDim2.fromOffset(270, 290)
+menuFrame.Position = UDim2.fromOffset(20, 144)
+menuFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 28)
+menuFrame.BorderSizePixel = 0
+menuFrame.Visible = false
+menuFrame.Parent = screenGui
+
+local menuCorner = Instance.new("UICorner")
+menuCorner.CornerRadius = UDim.new(0, 14)
+menuCorner.Parent = menuFrame
+
+local menuStroke = Instance.new("UIStroke")
+menuStroke.Color = Color3.fromRGB(255, 105, 180)
+menuStroke.Thickness = 1.5
+menuStroke.Parent = menuFrame
+
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -20, 0, 34)
+titleLabel.Position = UDim2.fromOffset(10, 8)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "RBL MENU"
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.TextColor3 = Color3.fromRGB(255, 180, 220)
+titleLabel.Font = Enum.Font.GothamBlack
+titleLabel.TextSize = 16
+titleLabel.Parent = menuFrame
+
+local resetBtn = Instance.new("TextButton")
+resetBtn.Size = UDim2.fromOffset(72, 26)
+resetBtn.Position = UDim2.new(1, -82, 0, 12)
+resetBtn.BackgroundColor3 = Color3.fromRGB(55, 55, 72)
+resetBtn.Text = "Mặc định"
+resetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+resetBtn.Font = Enum.Font.GothamBold
+resetBtn.TextSize = 12
+resetBtn.Parent = menuFrame
+Instance.new("UICorner", resetBtn).CornerRadius = UDim.new(0, 8)
+
+-- Helper tạo thanh trượt có giới hạn min - max
+local function createSliderRow(order, labelText, minVal, maxVal, initialVal, onChanged)
+	local y = 52 + (order * 52)
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(0.65, 0, 0, 20)
+	lbl.Position = UDim2.fromOffset(14, y)
+	lbl.BackgroundTransparency = 1
+	lbl.Text = labelText
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextColor3 = Color3.fromRGB(235, 235, 245)
+	lbl.Font = Enum.Font.GothamBold
+	lbl.TextSize = 13
+	lbl.Parent = menuFrame
+
+	local box = Instance.new("TextBox")
+	box.Size = UDim2.fromOffset(58, 22)
+	box.Position = UDim2.new(1, -72, 0, y - 1)
+	box.BackgroundColor3 = Color3.fromRGB(36, 36, 48)
+	box.Text = tostring(initialVal)
+	box.TextColor3 = Color3.fromRGB(255, 180, 220)
+	box.Font = Enum.Font.GothamBold
+	box.TextSize = 12
+	box.ClearTextOnFocus = false
+	box.Parent = menuFrame
+	Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
+
+	local track = Instance.new("Frame")
+	track.Size = UDim2.new(1, -28, 0, 8)
+	track.Position = UDim2.fromOffset(14, y + 28)
+	track.BackgroundColor3 = Color3.fromRGB(45, 45, 60)
+	track.BorderSizePixel = 0
+	track.Parent = menuFrame
+	Instance.new("UICorner", track).CornerRadius = UDim.new(1, 0)
+
+	local fill = Instance.new("Frame")
+	fill.Size = UDim2.fromScale(0, 1)
+	fill.BackgroundColor3 = Color3.fromRGB(255, 105, 180)
+	fill.BorderSizePixel = 0
+	fill.Parent = track
+	Instance.new("UICorner", fill).CornerRadius = UDim.new(1, 0)
+
+	local knob = Instance.new("TextButton")
+	knob.Size = UDim2.fromOffset(16, 16)
+	knob.AnchorPoint = Vector2.new(0.5, 0.5)
+	knob.Position = UDim2.new(0, 0, 0.5, 0)
+	knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	knob.Text = ""
+	knob.Parent = track
+	Instance.new("UICorner", knob).CornerRadius = UDim.new(1, 0)
+
+	local dragging = false
+
+	local function setValue(val, fromInput)
+		local num = tonumber(val)
+		if not num then
+			box.Text = tostring(initialVal)
+			return
+		end
+		num = math.clamp(math.round(num), minVal, maxVal)
+		local alpha = (num - minVal) / (maxVal - minVal)
+		fill.Size = UDim2.fromScale(alpha, 1)
+		knob.Position = UDim2.new(alpha, 0, 0.5, 0)
+		box.Text = tostring(num)
+		if not fromInput then
+			onChanged(num)
+		else
+			onChanged(num)
+		end
+	end
+
+	local function updateFromInput(inputPosX)
+		local absPos = track.AbsolutePosition.X
+		local absSize = track.AbsoluteSize.X
+		if absSize <= 0 then return end
+		local alpha = math.clamp((inputPosX - absPos) / absSize, 0, 1)
+		local val = math.round(minVal + alpha * (maxVal - minVal))
+		setValue(val, true)
+	end
+
+	knob.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			updateFromInput(input.Position.X)
+		end
+	end)
+
+	track.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			updateFromInput(input.Position.X)
+		end
+	end)
+
+	UserInputService.InputChanged:Connect(function(input)
+		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+			updateFromInput(input.Position.X)
+		end
+	end)
+
+	UserInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end)
+
+	box.FocusLost:Connect(function()
+		setValue(box.Text, true)
+	end)
+
+	setValue(initialVal, false)
+	return setValue
+end
+
+local setSpeedUI = createSliderRow(0, "Tốc độ (1 - 100)", 1, 100, state.Speed, function(val)
+	state.Speed = val
+	applyCharacterStats(player.Character)
+end)
+
+local setJumpUI = createSliderRow(1, "Lực nhảy (1 - 100)", 1, 100, state.Jump, function(val)
+	state.Jump = val
+	applyCharacterStats(player.Character)
+end)
+
+local setFovUI = createSliderRow(2, "Tăng FOV (60 - 125)", 60, 125, state.FOV, function(val)
+	state.FOV = val
+	applyFOV()
+end)
+
+-- Nút bật/tắt ESP
+local espBtn = Instance.new("TextButton")
+espBtn.Size = UDim2.new(1, -28, 0, 38)
+espBtn.Position = UDim2.fromOffset(14, 232)
+espBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 62)
+espBtn.Text = "ESP: TẮT"
+espBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+espBtn.Font = Enum.Font.GothamBold
+espBtn.TextSize = 14
+espBtn.Parent = menuFrame
+Instance.new("UICorner", espBtn).CornerRadius = UDim.new(0, 10)
+
+local function syncESPButton()
+	if state.ESP then
+		espBtn.Text = "ESP: BẬT"
+		espBtn.BackgroundColor3 = Color3.fromRGB(255, 105, 180)
+	else
+		espBtn.Text = "ESP: TẮT"
+		espBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 62)
+	end
+end
+
+espBtn.MouseButton1Click:Connect(function()
+	state.ESP = not state.ESP
+	syncESPButton()
+	refreshAllESP()
+end)
+
+resetBtn.MouseButton1Click:Connect(function()
+	state.Speed = DEFAULTS.Speed
+	state.Jump = DEFAULTS.Jump
+	state.FOV = DEFAULTS.FOV
+	state.ESP = DEFAULTS.ESP
+
+	setSpeedUI(state.Speed, false)
+	setJumpUI(state.Jump, false)
+	setFovUI(state.FOV, false)
+	syncESPButton()
+
+	applyCharacterStats(player.Character)
+	applyFOV()
+	refreshAllESP()
+end)
+
+circleBtn.MouseButton1Click:Connect(function()
+	updateCirclePosition()
+	state.MenuOpen = not state.MenuOpen
+	menuFrame.Visible = state.MenuOpen
+	local cPos = circleBtn.AbsolutePosition
+	local cSize = circleBtn.AbsoluteSize
+	menuFrame.Position = UDim2.fromOffset(math.round(cPos.X), math.round(cPos.Y + cSize.Y + 8))
+end)
+
+-- ================= LIFECYCLE =================
+player.CharacterAdded:Connect(function(character)
+	task.wait(0.15)
+	captureCharacterDefaults(character)
+	applyCharacterStats(character)
+	applyFOV()
+end)
+
+if player.Character then
+	captureCharacterDefaults(player.Character)
+	applyCharacterStats(player.Character)
+end
+applyFOV()
+
+Players.PlayerRemoving:Connect(function(plr)
+	clearESPForPlayer(plr)
+end)
+
+local espAccum = 0
+RunService.RenderStepped:Connect(function(dt)
+	applyFOV()
+	espAccum += dt
+	if espAccum >= 0.25 then
+		espAccum = 0
+		if state.ESP then
+			refreshAllESP()
+		end
+	end
+end)
